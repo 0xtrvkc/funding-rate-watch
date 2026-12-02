@@ -227,7 +227,11 @@ table.kv td:first-child{background:var(--head);width:48%}
 <p><b>Reverse carry:</b> when funding is negative, long the perp + short spot via margin borrow (<span class="tag">M</span>). The borrow interest eats into return — set an estimate in Setup. Borrow availability can run out on hot coins.</p>
 <h4>3. Reading the columns</h4>
 <p><b>Funding</b> = current estimated rate per interval. <b>APR</b> = rate × settlements/day × 365. <b>Net APR</b> = expected annualised return after round-trip fees + slippage (+ borrow for reverse) for your holding period; the expectation blends the live rate (40 %) with the 3-day average (60 %); before history loads it assumes only half of the excess over the 0.01 % baseline persists (spikes mean-revert). <b>Basis</b> = (mark − index)/index: you lock this spread in at entry and give it back at exit; entering when basis is strongly in your favour adds return. <b>%/d, %/wk, %/mo</b> = profit as % of position size if you enter now and exit after 1, 7 or 30 days: expected funding − borrow (reverse) − one set of round-trip fees. %/day is usually negative because the fees are paid up front — that is normal; it shows how long you must hold. <b>BE</b> = break-even, number of settlements needed to cover fees. <b>Pers.</b> = share of the last ~30 settlements with the same sign. <b>Score</b> 0–100 = net return + liquidity + persistence + hedge availability.</p>
-<p><b>Signal:</b> <span class="g">&nbsp;GO&nbsp;</span> score ≥ 70, net APR ≥ 20 %, hedgeable, and ≥ 60 % persistence (history must be loaded). <span class="y">&nbsp;WATCH&nbsp;</span> score ≥ 45. Blank = not worth the fees.</p>
+<p><b>Trend</b> (↑/→/↓ also shown next to the rate) = last-24h average vs 7-day average, measured in the direction you'd trade: ↑ funding is getting stronger for you, ↓ it is fading. <b>Streak</b> = how many days funding has stayed on the current side. <b>History</b> verdict from the funding history:</p>
+<ul><li><span class="g">&nbsp;ENTER&nbsp;</span> paying this side ≥ 1 day, 7-day average pays, not fading, not a fresh spike, reasonably stable.</li>
+<li><span class="y">&nbsp;WAIT&nbsp;</span> fresh spike (z-score &gt; 2.5 vs 30 days), regime &lt; 24 h old, weakening, or swinging too much — check again after 1–2 settlements.</li>
+<li><span class="r">&nbsp;AVOID&nbsp;</span> 7-day average didn't pay this side, sign flips often, or funding is collapsing. Also a good <b>exit</b> signal for positions you hold.</li></ul>
+<p><b>Signal:</b> <span class="g">&nbsp;GO&nbsp;</span> score ≥ 70, net APR ≥ 20 %, hedgeable, and History = ENTER. <span class="y">&nbsp;WATCH&nbsp;</span> score ≥ 45. Blank = not worth the fees.</p>
 <h4>4. What usually goes wrong</h4>
 <ul>
 <li><b>Funding flips.</b> Spikes mean-revert fast — often within 1–3 settlements. Entering on a single extreme print and paying 0.3 % fees frequently loses money. Check Pers. and the history bars.</li>
@@ -330,6 +334,7 @@ function rowCalc(o) {
     if (avg3 != null) exp = 0.4*o.r + 0.6*avg3;
   }
   Object.assign(o, {avg3, avg7, avg30, pers});
+  histAnalyze(o, h, base);
   const dir = o.r >= 0 ? 1 : -1;                  // 1 = positive carry, -1 = reverse
   const daily = exp * dir * perDay;               // expected funding earned per day (fraction, can be <0 if flipping)
   const H = Math.max(1, +CFG.hold);
@@ -348,8 +353,52 @@ function rowCalc(o) {
   const sHedge = o.hedge ? 15 : 0;
   o.score = Math.round(sNet + sLiq + sPers + sHedge);
   if (!o.hedge) o.score = Math.min(o.score, 60);   // not executable on Binance alone
-  o.sig = (o.score >= 70 && o.net >= 20 && o.hedge && pers != null && pers >= 0.6) ? "GO" : o.score >= 45 && o.net > 0 ? "WATCH" : "";
+  o.sig = (o.score >= 70 && o.net >= 20 && o.hedge && o.hv === "ENTER") ? "GO" : o.score >= 45 && o.net > 0 && o.hv !== "AVOID" ? "WATCH" : "";
   return o;
+}
+/* Funding-history analysis. All "direction" measures are relative to the side you would trade:
+   for positive funding "stronger" = more positive, for negative funding "stronger" = more negative. */
+function histAnalyze(o, h, base) {
+  Object.assign(o, {hv: null, trend: null, streakH: null, z: null, pctl: null, cv: null, avg1: null, hwhy: []});
+  if (!h || h.rates.length < 6) return;
+  const rs = h.rates, now = Date.now(), sg = Math.sign(o.r) || 1;
+  const since = d => rs.filter(x => x.t >= now - d*864e5);
+  const mean = a => a.reduce((s,x)=>s+x.r,0) / a.length;
+  const sd = (a, m) => Math.sqrt(a.reduce((s,x)=>s+(x.r-m)**2,0) / a.length);
+  const w1 = since(1), w7 = since(7), w30 = since(30);
+  const avg1 = w1.length ? mean(w1) : rs[rs.length-1].r;
+  const avg7 = w7.length ? mean(w7) : mean(rs);
+  // trend: last 24h average vs 7-day average, in trade direction, relative to the 7d level (floor = baseline)
+  const trend = (avg1 - avg7) * sg / Math.max(Math.abs(avg7), base);
+  // streak: how long funding has stayed on the current side (hours)
+  let i = rs.length - 1; while (i >= 0 && Math.sign(rs[i].r) === sg && rs[i].r !== 0) i--;
+  const streakH = i === rs.length - 1 ? 0 : (now - rs[i+1].t) / 36e5;
+  const full = i < 0;                               // streak covers all loaded history
+  // elevated streak: how long funding has been clearly above the baseline on this side (spike detection)
+  let j = rs.length - 1; while (j >= 0 && rs[j].r * sg > base * 1.5) j--;
+  const elevH = j === rs.length - 1 ? 0 : (now - rs[j+1].t) / 36e5;
+  // spike detection vs 30-day distribution
+  const ww = w30.length >= 10 ? w30 : rs, m30 = mean(ww), s30 = sd(ww, m30);
+  const z = s30 > 0 ? (o.r - m30) / s30 * sg : 0;
+  const pctl = ww.filter(x => x.r * sg <= o.r * sg).length / ww.length;
+  const m7 = mean(w7.length ? w7 : rs), cv = Math.abs(m7) > 0 ? sd(w7.length ? w7 : rs, m7) / Math.abs(m7) : 9;
+  const why = [];
+  let hv = "WAIT";
+  const avgPays = avg7 * sg;                        // what the last 7 days actually paid in your direction
+  if (avgPays <= base * 0.5)            { hv = "AVOID"; why.push("7-day average did not pay this side"); }
+  else if (o.pers != null && o.pers < 0.5) { hv = "AVOID"; why.push("sign flips too often (persistence < 50%)"); }
+  else if (trend < -0.5)                { hv = "AVOID"; why.push("funding fading fast (24h avg far below 7d avg)"); }
+  else if (z > 2.5 && elevH <= 36)      { hv = "WAIT"; why.push("fresh spike (z " + z.toFixed(1) + ") — usually mean-reverts, wait for confirmation"); }
+  else if (streakH < 24 && !full)       { hv = "WAIT"; why.push("regime too new (< 24h on this side)"); }
+  else if (trend < -0.25)               { hv = "WAIT"; why.push("funding weakening"); }
+  else if (cv > 1.5)                    { hv = "WAIT"; why.push("unstable — large swings between settlements"); }
+  else                                  { hv = "ENTER"; }
+  if (hv === "ENTER") {
+    why.push(`paying this side for ${full ? "≥ " : ""}${(streakH/24).toFixed(1)} days`);
+    why.push(trend > 0.25 ? "trend strengthening" : "trend stable");
+    if (z > 2) why.push("note: current print is high vs history — size in gradually");
+  }
+  Object.assign(o, {hv, trend, streakH, streakFull: full, z, pctl, cv, avg1, hwhy: why});
 }
 // volume-weighted median APR: robust to a few huge 1h-interval outliers
 function vwMedian(list){ const a = list.filter(o=>o.vol).sort((x,y)=>x.apr-y.apr); const tot = a.reduce((s,o)=>s+o.vol,0); let c = 0;
@@ -417,7 +466,12 @@ async function histQueue() {
   if (histBusy || document.hidden) return; histBusy = true;
   try {
     const all = rows().filter(liquid).map(rowCalc);
-    const top = [...all].sort((a,b)=>b.score-a.score).slice(0, 24).concat([...WATCH].map(s=>S.get(s)).filter(Boolean));
+    const byNet = (a,b) => b.net - a.net;
+    const top = [...new Set([
+      ...all.filter(o=>o.r>0).sort(byNet).slice(0, 20),
+      ...all.filter(o=>o.r<0).sort(byNet).slice(0, 15),
+      ...[...all].sort((a,b)=>b.score-a.score).slice(0, 10),
+      ...[...WATCH].map(s=>S.get(s)).filter(Boolean)])];
     for (const o of top) {
       const h = HIST.get(o.s); if (h && Date.now() - h.t < 15*60e3) continue;
       try { await loadHist(o.s); } catch {}
@@ -459,6 +513,8 @@ function scheduleRender(){ if (renderPending) return; renderPending = true;
   const wait = Math.max(0, 1500 - (Date.now() - lastRender));
   setTimeout(() => { renderPending = false; lastRender = Date.now(); render(); }, wait); }
 
+function trendArrow(o){ if (o.trend==null) return ""; return o.trend > 0.25 ? '<b class="g2">↑</b>' : o.trend < -0.25 ? '<b class="r2">↓</b>' : '<span class="m">→</span>'; }
+function trendTxt(o){ if (o.trend==null) return '<span class="m">·</span>'; return trendArrow(o) + " " + (o.trend>0?"+":"") + Math.round(o.trend*100) + "%"; }
 function rateCls(r){ if (r == null) return ""; if (r > 0.0001001) return "g"; if (r < 0) return "r"; return ""; }
 function netCls(n){ return n >= 20 ? "g" : n >= 0 ? "" : "r2"; }
 function sigCell(o){ return `<td class="sig ${o.sig==="GO"?"g":o.sig==="WATCH"?"y":""}">${o.sig||""}</td>`; }
@@ -467,7 +523,7 @@ function symCell(o){ return `<td class="sym">${esc(o.s.replace(/USDT$|USDC$/, ""
 const COLS = {
   rn:    {h:"#",    cls:"rn"},
   sym:   {h:"Symbol", cls:"sym", k:"s"},
-  r:     {h:"Funding", k:"r", f:o=>`<td class="num ${rateCls(o.r)}">${pct(o.r)}</td>`},
+  r:     {h:"Funding", k:"r", f:o=>`<td class="num ${rateCls(o.r)}">${pct(o.r)}${o.trend==null?"":" "+trendArrow(o)}</td>`},
   ih:    {h:"Int", k:"ih", f:o=>`<td class="num ${o.ih<8?"y":""}">${o.ih}h</td>`},
   apr:   {h:"APR", k:"apr", f:o=>`<td class="num">${p1(o.apr)}</td>`},
   net:   {h:"Net APR", k:"net", f:o=>`<td class="num ${netCls(o.net)}">${p1(o.net)}</td>`},
@@ -481,6 +537,9 @@ const COLS = {
   d1:    {h:"%/d", k:"d1", f:o=>`<td class="num ${o.d1>0?"g":"r2"}">${p1(o.d1,2)}</td>`},
   d7:    {h:"%/wk", k:"d7", f:o=>`<td class="num ${o.d7>0?"g":"r2"}">${p1(o.d7,2)}</td>`},
   d30:   {h:"%/mo", k:"d30", f:o=>`<td class="num ${o.d30>0?"g":"r2"}">${p1(o.d30,2)}</td>`},
+  trend: {h:"Trend", k:"trend", f:o=>`<td class="num">${trendTxt(o)}</td>`},
+  streak:{h:"Streak", k:"streakH", f:o=>`<td class="num">${o.streakH==null?'<span class="m">·</span>':(o.streakFull?"≥":"")+(o.streakH/24).toFixed(1)+"d"}</td>`},
+  hv:    {h:"History", k:"hv", f:o=>`<td class="sig ${o.hv==="ENTER"?"g":o.hv==="WAIT"?"y":o.hv==="AVOID"?"r":""}">${o.hv||'<span class="m">·</span>'}</td>`},
   score: {h:"Score", k:"score", f:o=>`<td class="num"><b>${o.score}</b></td>`},
   sig:   {h:"Signal", k:"sig", f:sigCell}
 };
@@ -538,6 +597,12 @@ function render() {
   if (bestNeg && bestNeg.net > 0) ins.push(`Best reverse carry: <b>${esc(bestNeg.s)}</b> net ${p1(bestNeg.net)} APR after ${CFG.borrow}% borrow estimate — confirm borrow availability first.`);
   const flips = liq.filter(o=>o.avg3!=null && Math.sign(o.avg3)!==Math.sign(o.r) && Math.abs(o.r) > 0.0002);
   if (flips.length) ins.push(`<span class="y">&nbsp;Flip&nbsp;</span> ${flips.slice(0,5).map(o=>esc(o.s)).join(", ")} — current sign is opposite to the 3-day average: momentum shift, avoid chasing.`);
+  const strong = liq.filter(o=>o.hedge && o.hv==="ENTER" && o.trend>0.25 && o.net>0).sort((a,b)=>b.net-a.net);
+  if (strong.length) ins.push(`<b class="g2">↑ Strengthening &amp; confirmed:</b> ${strong.slice(0,6).map(o=>`${esc(o.s)} ${pct(o.r)}`).join(", ")} — history supports entry.`);
+  const fading = liq.filter(o=>o.trend!=null && o.trend < -0.25 && Math.abs(o.apr) >= 20).sort((a,b)=>a.trend-b.trend);
+  if (fading.length) ins.push(`<b class="r2">↓ Fading:</b> ${fading.slice(0,6).map(o=>`${esc(o.s)} ${trendTxt(o).replace(/<[^>]+>/g,"")}`).join(", ")} — funding dropping vs its 7-day average; if you hold these, consider exiting.`);
+  const spikes = liq.filter(o=>o.hv==="WAIT" && o.z>2.5);
+  if (spikes.length) ins.push(`<span class="y">&nbsp;Spike&nbsp;</span> ${spikes.slice(0,6).map(o=>esc(o.s)).join(", ")} — rate far above its own 30-day norm; wait 1–2 settlements for confirmation.`);
   const caps = all.filter(o=>o.capHit);
   if (caps.length) ins.push(`<span class="tag cap">CAP</span> ${caps.length} at funding cap/floor: ${caps.slice(0,6).map(o=>esc(o.s)).join(", ")} — extreme crowding, high squeeze/delist risk; interval may be shortened.`);
   const thinExt = extreme.filter(o=>!liquid(o));
@@ -551,7 +616,7 @@ function render() {
 
   // top tables
   const dashCols = ["rn","sym","r","d1","d7","d30","sig"];
-  const wide = window.innerWidth >= 700 ? ["rn","sym","r","ih","apr","net","d1","d7","d30","be","pers","next","vol","score","sig"] : dashCols;
+  const wide = window.innerWidth >= 700 ? ["rn","sym","r","ih","apr","net","d1","d7","d30","trend","streak","hv","next","vol","score","sig"] : dashCols;
   table($("tPos"), liq.filter(o=>o.r>0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
   table($("tNeg"), liq.filter(o=>o.r<0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
 
@@ -577,13 +642,13 @@ function renderAll(all) {
     && (!$("fHedge").checked || o.hedge) && (!$("fLiq").checked || liquid(o)));
   sortBy(l, sortAll);
   $("allcnt").textContent = `${Math.min(allLimit, l.length)} of ${l.length} rows`;
-  table($("tAll"), l.slice(0, allLimit), ["rn","sym","r","ih","apr","net","d1","d7","d30","basis","be","pers","avg7","next","vol","chg","score","sig"], sortAll,
+  table($("tAll"), l.slice(0, allLimit), ["rn","sym","r","ih","apr","net","d1","d7","d30","trend","streak","hv","pers","avg7","basis","be","next","vol","chg","score","sig"], sortAll,
     k => { sortAll = {k, d: sortAll.k===k ? -sortAll.d : (k==="s"?1:-1)}; renderAll(); });
 }
 function renderWatch(all) {
   all = all || rows().map(rowCalc);
   const l = all.filter(o=>WATCH.has(o.s)).sort((a,b)=>b.net-a.net);
-  table($("tWatch"), l, ["rn","sym","r","ih","apr","net","d1","d7","d30","pers","avg7","next","vol","sig"]);
+  table($("tWatch"), l, ["rn","sym","r","ih","apr","net","d1","d7","d30","trend","streak","hv","pers","avg7","next","vol","sig"]);
 }
 
 /* ================= detail ================= */
@@ -597,13 +662,17 @@ async function openDetail(sym) {
   if (openSym === sym) renderDetail(sym, true);
 }
 function closeDetail(){ openSym = null; $("dlg").classList.remove("on"); $("fxn").textContent = "A1"; $("fxf").textContent = "Binance USDⓈ-M perpetuals · live funding via WebSocket"; }
-function bars(rates) {
+function bars(rates, ih) {
   if (!rates || !rates.length) return `<div class="note">${histErr ? "History failed: " + esc(histErr) : "History loading…"}</div>`;
   const r = rates.slice(-90), W = 460, H = 90, mx = Math.max(...r.map(x=>Math.abs(x.r)), 0.0001), bw = W / r.length, mid = H/2;
   let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" style="display:block;border-bottom:1px solid var(--grid)">`;
   s += `<line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#bbb" stroke-width="1"/>`;
-  const base = 0.0001/mx*mid; s += `<line x1="0" x2="${W}" y1="${mid-base}" y2="${mid-base}" stroke="#9bbfa9" stroke-dasharray="3 3" stroke-width="1"/>`;
+  const base = 0.0001*(ih||8)/8/mx*mid; s += `<line x1="0" x2="${W}" y1="${mid-base}" y2="${mid-base}" stroke="#9bbfa9" stroke-dasharray="3 3" stroke-width="1"/>`;
   r.forEach((x,i) => { const h = Math.abs(x.r)/mx*mid; s += `<rect x="${i*bw+0.5}" width="${Math.max(bw-1,1)}" y="${x.r>=0?mid-h:mid}" height="${Math.max(h,0.5)}" fill="${x.r>=0?"#5aa469":"#d9534f"}"><title>${new Date(x.t).toLocaleString()} ${pct(x.r)}</title></rect>`; });
+  if (r.length >= 8) {   // 7-settlement moving average
+    const pts = []; for (let i = 6; i < r.length; i++) { const m = r.slice(i-6, i+1).reduce((a,x)=>a+x.r,0)/7; pts.push(`${(i+0.5)*bw},${mid - m/mx*mid}`); }
+    s += `<polyline points="${pts.join(" ")}" fill="none" stroke="#1f1f1f" stroke-width="1.5"/>`;
+  }
   return s + "</svg>";
 }
 function renderDetail(sym, full) {
@@ -640,7 +709,16 @@ function renderDetail(sym, full) {
   const t = rows => `<table class="kv"><tbody>${rows.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join("")}</tbody></table>`;
   $("dlgp").innerHTML = `<div class="hd"><b>${esc(sym)}</b><button id="dStar">${WATCH.has(sym)?"★ Watching":"☆ Watch"}</button><button id="dX">✕</button></div>
     ${t(kv)}
-    <div class="sec"><h3>Funding history <small>last ${h?Math.min(h.rates.length,90):0} settlements · dashed = 0.01% baseline</small></h3>${bars(h&&h.rates)}</div>
+    <div class="sec"><h3>Funding history <small>last ${h?Math.min(h.rates.length,90):0} settlements · dashed = baseline · line = 7-settlement average</small></h3>${bars(h&&h.rates, o.ih)}</div>
+    <div class="sec"><h3>History analysis <small>should I open?</small></h3>${o.hv ? t([
+      ["Verdict", `<span class="${o.hv==="ENTER"?"g":o.hv==="WAIT"?"y":"r"}">&nbsp;<b>${o.hv}</b>&nbsp;</span> ${o.hwhy.map(esc).join("; ")}`],
+      ["Trend (24h avg vs 7d avg)", `${trendTxt(o)} — ${o.trend>0.25?"strengthening":o.trend<-0.25?"fading":"stable"} · 24h avg ${pct(o.avg1)} vs 7d ${pct(o.avg7)}`],
+      ["Streak on this side", `${o.streakFull?"≥ ":""}${(o.streakH/24).toFixed(1)} days`],
+      ["Spike check (z-score vs 30d)", `${o.z.toFixed(1)} ${o.z>2.5?'<span class="r2">— unusually high, likely to revert</span>':o.z>1.5?"— elevated":"— normal range"}`],
+      ["Percentile vs 30d", Math.round(o.pctl*100) + "%"],
+      ["Stability (7d swing / level)", `${o.cv.toFixed(2)} ${o.cv>1.5?'<span class="r2">unstable</span>':o.cv>0.7?"moderate":'<span class="g2">stable</span>'}`],
+      ["Persistence (last 30)", o.pers==null ? "–" : Math.round(o.pers*100) + "% same sign"]
+    ]) : '<div class="note">Analysis appears once history has loaded.</div>'}</div>
     <div class="sec"><h3>Position calculator <small>change capital in Setup</small></h3>${t(calc)}</div>
     <div class="note">Open on Binance: <a href="https://www.binance.com/en/futures/${esc(sym)}" target="_blank" rel="noopener">perp</a>${o.spotSym?` · <a href="https://www.binance.com/en/trade/${esc(o.spotSym.replace(o.quote,"_"+o.quote))}" target="_blank" rel="noopener">spot</a>`:""}</div>`;
   $("dX").onclick = closeDetail;
@@ -732,7 +810,7 @@ function digestBody() {
   const all = rows().map(rowCalc), liq = all.filter(liquid);
   const vwApr = vwMedian(liq);
   const btc = S.get("BTCUSDT"), eth = S.get("ETHUSDT");
-  const line = o => `${o.s.padEnd(14)} ${pct(o.r).padStart(9)}/${o.ih}h  APR ${p1(o.apr).padStart(7)}  net ${p1(o.net).padStart(7)}  day ${p1(o.d1,2).padStart(7)}  wk ${p1(o.d7,2).padStart(7)}  mo ${p1(o.d30,2).padStart(7)}  BE ${(isFinite(o.be)?o.be.toFixed(1):"-").padStart(5)}  pers ${(o.pers==null?"-":Math.round(o.pers*100)+"%").padStart(4)}  vol ${usd(o.vol).padStart(8)}  ${o.sig||""}`;
+  const line = o => `${o.s.padEnd(14)} ${pct(o.r).padStart(9)}/${o.ih}h  APR ${p1(o.apr).padStart(7)}  net ${p1(o.net).padStart(7)}  day ${p1(o.d1,2).padStart(7)}  wk ${p1(o.d7,2).padStart(7)}  mo ${p1(o.d30,2).padStart(7)}  ${(o.trend==null?"":o.trend>0.25?"up":o.trend<-0.25?"down":"flat").padStart(4)}  ${(o.hv||"-").padEnd(5)}  BE ${(isFinite(o.be)?o.be.toFixed(1):"-").padStart(5)}  pers ${(o.pers==null?"-":Math.round(o.pers*100)+"%").padStart(4)}  vol ${usd(o.vol).padStart(8)}  ${o.sig||""}`;
   const pos = liq.filter(o=>o.r>0 && o.hedge).sort((a,b)=>b.net-a.net).slice(0,10);
   const neg = liq.filter(o=>o.r<0 && o.hedge).sort((a,b)=>b.net-a.net).slice(0,5);
   const caps = all.filter(o=>o.capHit).map(o=>o.s);

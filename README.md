@@ -23,6 +23,9 @@ Tap a row to open its detail view: the trade legs, whether a hedge exists, cap/f
 - **%/d, %/wk, %/mo** = profit as % of position size if you enter now and exit after 1, 7 or 30 days, after fees (and borrow cost for reverse carry). %/d is usually negative because the round-trip fees are paid up front.
 - **BE** = number of settlements needed to cover fees.
 - **Pers.** = % of the last 30 settlements with the same sign as now.
+- **Trend** (↑/→/↓, also shown next to the rate) = last-24h average funding vs the 7-day average, measured in the direction you'd trade.
+- **Streak** = days funding has stayed on the current side.
+- **History** verdict: `ENTER` (paying ≥ 1 day, not fading, not a fresh spike, stable), `WAIT` (fresh spike with z > 2.5 vs 30 days, < 24 h old, weakening or unstable), `AVOID` (7-day average didn't pay, frequent sign flips, or collapsing; also an exit signal). `GO` requires `ENTER`.
 - **Score** (0–100) = net return (50) + liquidity (20) + persistence (15) + hedge on Binance (15). It is capped at 60 when no hedge exists.
 - **Signal**: `GO` means score ≥ 70, net ≥ 20 %, hedgeable, and ≥ 60 % persistence. `WATCH` means score ≥ 45.
 - Tags: `S` spot market exists · `M` margin borrow allowed · `C` USDC-margined · `CAP` rate is at its cap/floor.
