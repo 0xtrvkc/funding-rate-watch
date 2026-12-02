@@ -60,6 +60,8 @@ td.rn,th.rn{background:var(--head);color:var(--mute);text-align:center;width:28p
 td.sym{font-weight:600;white-space:nowrap;position:sticky;left:0;background:#fff;z-index:1}
 th.sym{position:sticky;left:0;z-index:3}
 tbody tr{cursor:pointer}
+tr.grp td{background:var(--head2);font-weight:600;font-size:11px;color:#444;cursor:default;height:20px}
+tr.grp:hover td{background:var(--head2)}
 tbody tr:hover td{background-color:#f5faf7}
 tbody tr:hover td.g{background:#b4e5bf}tbody tr:hover td.r{background:#ffb3bd}
 .g{background:var(--gfill);color:var(--gink)}.r{background:var(--rfill);color:var(--rink)}.y{background:var(--yfill);color:var(--yink)}
@@ -133,9 +135,9 @@ table.kv td:first-child{background:var(--head);width:48%}
     <ul class="ins" id="ins"><li class="m">Waiting for data…</li></ul>
   </div>
   <div class="duo">
-    <div class="sec"><h3>▲ Positive carry <small>long spot + short perp · collect funding</small></h3>
+    <div class="sec"><h3>▲ Positive carry <small>long spot + short perp · collect funding</small><span class="sp"></span><label class="ck"><input type="checkbox" class="showX"> cross-exch.</label></h3>
       <div class="wrap"><table id="tPos"></table></div></div>
-    <div class="sec"><h3>▼ Reverse carry <small>short spot (margin) + long perp</small></h3>
+    <div class="sec"><h3>▼ Reverse carry <small>short spot (margin) + long perp</small><span class="sp"></span><label class="ck"><input type="checkbox" class="showX"> cross-exch.</label></h3>
       <div class="wrap"><table id="tNeg"></table></div></div>
   </div>
   <div class="sec"><h3>Data check <small>automatic cross-check every 60 s</small><span class="sp"></span><button id="verifyNow">Check now</button></h3>
@@ -154,7 +156,7 @@ table.kv td:first-child{background:var(--head);width:48%}
     <input type="search" id="q" placeholder="Filter symbol…" autocomplete="off">
     <select id="fDir"><option value="all">All signs</option><option value="pos">Positive</option><option value="neg">Negative</option></select>
     <select id="fInt"><option value="0">Any interval</option><option value="1">1h</option><option value="4">4h</option><option value="8">8h</option></select>
-    <label class="ck"><input type="checkbox" id="fHedge"> Hedgeable</label>
+    <select id="fHedge"><option value="first">Binance hedge first</option><option value="bin">Binance hedge only</option><option value="x">Cross-exchange only</option><option value="any">No grouping</option></select>
     <label class="ck"><input type="checkbox" id="fLiq" checked> Vol ≥ min</label>
   </div>
   <div class="wrap"><table id="tAll"></table></div>
@@ -614,7 +616,14 @@ function table(el, list, cols, sort, onSort) {
     const sc = sort && C.k === sort.k ? (sort.d > 0 ? "s-asc" : "s-desc") : "";
     return `<th class="${C.cls||""} ${sc}" data-k="${C.k||""}">${C.h}</th>`; }).join("") + "</tr></thead><tbody>";
   if (!list.length) h += `<tr><td colspan="${cols.length}" class="empty">No rows match.</td></tr>`;
-  list.forEach((o, i) => { h += `<tr data-s="${o.s}">` + cols.map(c => c==="rn" ? `<td class="rn">${i+1}</td>` : c==="sym" ? symCell(o) : COLS[c].f(o)).join("") + "</tr>"; });
+  let n = 0, prevHedge = null;
+  list.forEach((o, i) => {
+    if (list.grouped && prevHedge !== o.hedge) {
+      h += `<tr class="grp"><td colspan="${cols.length}">${o.hedge ? "✓ Hedge on Binance (spot for + / margin borrow for −)" : "✗ No Binance hedge — cross-exchange only (spot/borrow on another exchange)"}</td></tr>`;
+      prevHedge = o.hedge; n = 0;
+    }
+    i = n++;
+    h += `<tr data-s="${o.s}">` + cols.map(c => c==="rn" ? `<td class="rn">${i+1}</td>` : c==="sym" ? symCell(o) : COLS[c].f(o)).join("") + "</tr>"; });
   el.innerHTML = h + "</tbody>";
   if (onSort) el.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { if (th.dataset.k) onSort(th.dataset.k); });
 }
@@ -683,8 +692,12 @@ function render() {
   // top tables
   const dashCols = ["rn","sym","r","d1","d7","d30","sig"];
   const wide = window.innerWidth >= 700 ? ["rn","sym","r","ih","apr","net","d1","d7","d30","trend","streak","hv","next","vol","score","sig"] : dashCols;
-  table($("tPos"), liq.filter(o=>o.r>0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
-  table($("tNeg"), liq.filter(o=>o.r<0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
+  const showX = load("showX", false);
+  const grp = side => { const l = liq.filter(side).sort((a,b)=>b.net-a.net);
+    const out = l.filter(o=>o.hedge).slice(0, 12); if (showX) out.push(...l.filter(o=>!o.hedge).slice(0, 5));
+    out.grouped = showX; return out; };
+  table($("tPos"), grp(o=>o.r>0), wide);
+  table($("tNeg"), grp(o=>o.r<0), wide);
 
   // histogram
   const edges = [-Infinity,-100,-50,-20,-5,0,5,11,20,50,100,Infinity];
@@ -705,10 +718,12 @@ function renderAll(all) {
   all = all || rows().map(rowCalc);
   const q = $("q").value.trim().toUpperCase(), dir = $("fDir").value, iv = +$("fInt").value;
   let l = all.filter(o => (!q || o.s.includes(q)) && (dir==="all" || (dir==="pos" ? o.r>0 : o.r<0)) && (!iv || o.ih===iv)
-    && (!$("fHedge").checked || o.hedge) && (!$("fLiq").checked || liquid(o)));
+    && ($("fHedge").value === "bin" ? o.hedge : $("fHedge").value === "x" ? !o.hedge : true) && (!$("fLiq").checked || liquid(o)));
   sortBy(l, sortAll);
+  if ($("fHedge").value === "first") { l = l.filter(o=>o.hedge).concat(l.filter(o=>!o.hedge)); l.grouped = true; }
   $("allcnt").textContent = `${Math.min(allLimit, l.length)} of ${l.length} rows`;
-  table($("tAll"), l.slice(0, allLimit), ["rn","sym","r","ih","apr","net","d1","d7","d30","trend","streak","hv","pers","avg7","basis","be","next","vol","chg","score","sig"], sortAll,
+  const shown = l.slice(0, allLimit); shown.grouped = l.grouped;
+  table($("tAll"), shown, ["rn","sym","r","ih","apr","net","d1","d7","d30","trend","streak","hv","pers","avg7","basis","be","next","vol","chg","score","sig"], sortAll,
     k => { sortAll = {k, d: sortAll.k===k ? -sortAll.d : (k==="s"?1:-1)}; renderAll(); });
 }
 function renderWatch(all) {
@@ -936,6 +951,8 @@ document.addEventListener("click", e => {
   const tr = e.target.closest("tbody tr[data-s]"); if (tr) openDetail(tr.dataset.s);
   if (e.target.id === "dlg") closeDetail();
 });
+document.querySelectorAll(".showX").forEach(cb => { cb.checked = load("showX", false);
+  cb.onchange = () => { save("showX", cb.checked); document.querySelectorAll(".showX").forEach(x => x.checked = cb.checked); render(); }; });
 ["q","fDir","fInt","fHedge","fLiq"].forEach(id => $(id).addEventListener("input", () => { allLimit = 100; renderAll(); }));
 $("more").onclick = () => { allLimit += 200; renderAll(); };
 $("save").onclick = () => { readForm(); toast("Saved"); render(); if (+CFG.a_notif && "Notification" in window && Notification.permission === "default") Notification.requestPermission(); };

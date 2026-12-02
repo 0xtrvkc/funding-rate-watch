@@ -9,7 +9,7 @@ It uses no build step, no backend and no API key. Open `index.html` in a browser
 | Sheet tab | Purpose |
 |---|---|
 | **Dashboard** | 8 KPIs (BTC/ETH APR, vol-weighted APR, median, % positive, GO count, extremes, next settlement), auto-generated insights, top 12 positive-carry and reverse-carry trades, APR distribution |
-| **All** | Every perp, sortable and filterable (sign, interval, hedgeable, min volume) |
+| **All** | Every perp, sortable and filterable (sign, interval, min volume). Grouped by default: perps you can hedge on Binance first, then cross-exchange-only. The dropdown switches to Binance-only, cross-exchange-only or no grouping |
 | **★ Watch** | Your watchlist |
 | **Alerts** | Log of the alerts that fired |
 | **Setup** | Fees, holding period, min volume, borrow-rate estimate, alert rules, e-mail |
