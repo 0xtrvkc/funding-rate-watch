@@ -205,8 +205,8 @@ table.kv td:first-child{background:var(--head);width:48%}
 <p><b>Positive carry (cash-and-carry):</b> buy spot + short the same notional of the perp at 1–2× leverage. Delta-neutral; you receive funding each interval. Requires a spot market (<span class="tag">S</span>).</p>
 <p><b>Reverse carry:</b> when funding is negative, long the perp + short spot via margin borrow (<span class="tag">M</span>). The borrow interest eats into return — set an estimate in Setup. Borrow availability can run out on hot coins.</p>
 <h4>3. Reading the columns</h4>
-<p><b>Funding</b> = current estimated rate per interval. <b>APR</b> = rate × settlements/day × 365. <b>Net APR</b> = expected annualised return after round-trip fees + slippage (+ borrow for reverse) for your holding period; the expectation blends the live rate with the 3-day average when history is loaded (persistence matters more than today's spike). <b>Basis</b> = (mark − index)/index: you lock this spread in at entry and give it back at exit; entering when basis is strongly in your favour adds return. <b>BE</b> = break-even, number of settlements needed to cover fees. <b>Pers.</b> = share of the last ~30 settlements with the same sign. <b>Score</b> 0–100 = net return + liquidity + persistence + hedge availability.</p>
-<p><b>Signal:</b> <span class="g">&nbsp;GO&nbsp;</span> score ≥ 70, net APR ≥ 20 %, hedgeable. <span class="y">&nbsp;WATCH&nbsp;</span> score ≥ 45. Blank = not worth the fees.</p>
+<p><b>Funding</b> = current estimated rate per interval. <b>APR</b> = rate × settlements/day × 365. <b>Net APR</b> = expected annualised return after round-trip fees + slippage (+ borrow for reverse) for your holding period; the expectation blends the live rate (40 %) with the 3-day average (60 %); before history loads it assumes only half of the excess over the 0.01 % baseline persists (spikes mean-revert). <b>Basis</b> = (mark − index)/index: you lock this spread in at entry and give it back at exit; entering when basis is strongly in your favour adds return. <b>BE</b> = break-even, number of settlements needed to cover fees. <b>Pers.</b> = share of the last ~30 settlements with the same sign. <b>Score</b> 0–100 = net return + liquidity + persistence + hedge availability.</p>
+<p><b>Signal:</b> <span class="g">&nbsp;GO&nbsp;</span> score ≥ 70, net APR ≥ 20 %, hedgeable, and ≥ 60 % persistence (history must be loaded). <span class="y">&nbsp;WATCH&nbsp;</span> score ≥ 45. Blank = not worth the fees.</p>
 <h4>4. What usually goes wrong</h4>
 <ul>
 <li><b>Funding flips.</b> Spikes mean-revert fast — often within 1–3 settlements. Entering on a single extreme print and paying 0.3 % fees frequently loses money. Check Pers. and the history bars.</li>
@@ -263,6 +263,7 @@ let MAILDAY = load("mailday", {d:"", n:0});
 /* ================= state ================= */
 const S = new Map();      // symbol -> row object
 const HIST = new Map();   // symbol -> {t, rates:[{t,r}]}
+let histErr = "";
 let lastWs = 0, wsIdx = 0, ws = null, wsTimer = null, restPoll = null;
 let sortAll = {k:"score", d:-1}, allLimit = 100, curTab = "dash", openSym = null;
 
@@ -284,7 +285,7 @@ async function getJSON(url, tries=2) {
   }
 }
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none",2500); }
-function setStatus(cls, txt){ $("dot").className = "dot " + cls; $("stx").textContent = txt; }
+function setStatus(cls, txt){ $("dot").className = "dot " + cls; $("stx").textContent = txt + " · hist " + HIST.size + (histErr ? " ⚠" : ""); $("stx").title = histErr ? "History error: " + histErr : ""; }
 
 /* ================= metrics ================= */
 function costPct() { return (2*CFG.spotFee + 2*CFG.futFee + +CFG.slip) / 100; } // round trip, fraction
@@ -293,7 +294,8 @@ function rowCalc(o) {
   o.apr = o.r * perDay * 365 * 100;
   o.basis = (o.mark && o.index) ? (o.mark - o.index)/o.index : null;
   const h = HIST.get(o.s);
-  let exp = o.r, pers = null, avg3 = null, avg7 = null, avg30 = null;
+  const base = 0.0001 * (o.ih || 8) / 8;           // Binance baseline for this interval
+  let exp = base + (o.r - base) * 0.5, pers = null, avg3 = null, avg7 = null, avg30 = null;
   if (h && h.rates.length) {
     const rs = h.rates, now = Date.now();
     const avgSince = days => { const a = rs.filter(x => x.t >= now - days*864e5); return a.length ? a.reduce((s,x)=>s+x.r,0)/a.length : null; };
@@ -318,9 +320,12 @@ function rowCalc(o) {
   const sHedge = o.hedge ? 15 : 0;
   o.score = Math.round(sNet + sLiq + sPers + sHedge);
   if (!o.hedge) o.score = Math.min(o.score, 60);   // not executable on Binance alone
-  o.sig = (o.score >= 70 && o.net >= 20 && o.hedge) ? "GO" : o.score >= 45 && o.net > 0 ? "WATCH" : "";
+  o.sig = (o.score >= 70 && o.net >= 20 && o.hedge && pers != null && pers >= 0.6) ? "GO" : o.score >= 45 && o.net > 0 ? "WATCH" : "";
   return o;
 }
+// volume-weighted median APR: robust to a few huge 1h-interval outliers
+function vwMedian(list){ const a = list.filter(o=>o.vol).sort((x,y)=>x.apr-y.apr); const tot = a.reduce((s,o)=>s+o.vol,0); let c = 0;
+  for (const o of a) { c += o.vol; if (c >= tot/2) return o.apr; } return 0; }
 function liquid(o){ return (o.vol||0) >= CFG.minVol*1e6; }
 function quoteOk(o){ return CFG.quote === "ALL" || o.quote === CFG.quote; }
 function rows(){ const a=[]; for (const o of S.values()) if (o.r != null && quoteOk(o)) a.push(o); return a; }
@@ -372,7 +377,9 @@ async function loadTicker() {
 async function loadHist(sym, force) {
   const h = HIST.get(sym);
   if (!force && h && Date.now() - h.t < 15*60e3) return h;
-  const d = await getJSON(FAPI + "/fapi/v1/fundingRate?symbol=" + sym + "&limit=200");
+  let d;
+  try { d = await getJSON(FAPI + "/fapi/v1/fundingRate?symbol=" + sym + "&limit=200"); histErr = ""; }
+  catch (e) { histErr = String(e.message || e).slice(0, 60); throw e; }
   const v = {t: Date.now(), rates: d.map(x => ({t:+x.fundingTime, r:+x.fundingRate}))};
   HIST.set(sym, v); return v;
 }
@@ -467,7 +474,7 @@ function render() {
   const now = Date.now();
   // KPIs
   const liq = all.filter(liquid);
-  const vwApr = liq.reduce((s,o)=>s+o.apr*(o.vol||0),0) / (liq.reduce((s,o)=>s+(o.vol||0),0) || 1);
+  const vwApr = vwMedian(liq);
   const posShare = all.filter(o=>o.r>0).length / all.length;
   const btc = S.get("BTCUSDT"), eth = S.get("ETHUSDT");
   const go = all.filter(o=>o.sig==="GO" && liquid(o));
@@ -477,7 +484,7 @@ function render() {
   $("kpi").innerHTML = [
     [p1(btc&&btc.apr), "BTC APR · " + pct(btc&&btc.r)],
     [p1(eth&&eth.apr), "ETH APR · " + pct(eth&&eth.r)],
-    [p1(vwApr), "Vol-weighted APR"],
+    [p1(vwApr), "Vol-weighted median APR"],
     [p1(med), "Median APR"],
     [Math.round(posShare*100) + "%", "Perps positive"],
     [go.length, "GO signals"],
@@ -492,7 +499,7 @@ function render() {
     : vwApr > 8 ? ["Mildly bullish / baseline", "", "most liquid perps near the 0.01 %/8h baseline (≈11 % APR). Carry pays roughly like stablecoin yield."]
     : vwApr > -3 ? ["Neutral / cooled", "m", "funding below baseline — leverage demand is weak; positive-carry edges are thin."]
     : ["Shorts crowded", "r2", "shorts paying — bearish positioning; watch for short squeezes. Reverse carry is the side that pays."];
-  ins.push(`<b class="${regime[1]}">Regime: ${regime[0]}</b> — vol-weighted funding ${p1(vwApr)} APR; ${regime[2]}`);
+  ins.push(`<b class="${regime[1]}">Regime: ${regime[0]}</b> — volume-weighted median funding ${p1(vwApr)} APR; ${regime[2]}`);
   if (btc && eth) ins.push(`Majors: BTC ${pct(btc.r)} (${p1(btc.apr)} APR), ETH ${pct(eth.r)} (${p1(eth.apr)}). ${Math.max(btc.net, eth.net) < 10 ? `No real carry edge on majors after fees for a ${CFG.hold}-day hold.` : "Majors offer a low-risk, deep-liquidity carry right now (net " + p1(Math.max(btc.net, eth.net)) + ")."}`);
   const bestPos = liq.filter(o=>o.r>0 && o.spot).sort((a,b)=>b.net-a.net)[0];
   if (bestPos) ins.push(`Best hedgeable positive carry: <b>${esc(bestPos.s)}</b> net ${p1(bestPos.net)} APR over ${CFG.hold}d, break-even after ${bestPos.be.toFixed(1)} settlements${bestPos.pers!=null?`, ${Math.round(bestPos.pers*100)}% persistence`:""}.`);
@@ -560,7 +567,7 @@ async function openDetail(sym) {
 }
 function closeDetail(){ openSym = null; $("dlg").classList.remove("on"); $("fxn").textContent = "A1"; $("fxf").textContent = "Binance USDⓈ-M perpetuals · live funding via WebSocket"; }
 function bars(rates) {
-  if (!rates || !rates.length) return '<div class="note">History loading…</div>';
+  if (!rates || !rates.length) return `<div class="note">${histErr ? "History failed: " + esc(histErr) : "History loading…"}</div>`;
   const r = rates.slice(-90), W = 460, H = 90, mx = Math.max(...r.map(x=>Math.abs(x.r)), 0.0001), bw = W / r.length, mid = H/2;
   let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" style="display:block;border-bottom:1px solid var(--grid)">`;
   s += `<line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#bbb" stroke-width="1"/>`;
@@ -671,7 +678,7 @@ function tzParts(tz) {
 }
 function digestBody() {
   const all = rows().map(rowCalc), liq = all.filter(liquid);
-  const vwApr = liq.reduce((s,o)=>s+o.apr*(o.vol||0),0) / (liq.reduce((s,o)=>s+(o.vol||0),0) || 1);
+  const vwApr = vwMedian(liq);
   const btc = S.get("BTCUSDT"), eth = S.get("ETHUSDT");
   const line = o => `${o.s.padEnd(14)} ${pct(o.r).padStart(9)}/${o.ih}h  APR ${p1(o.apr).padStart(7)}  net ${p1(o.net).padStart(7)}  BE ${(isFinite(o.be)?o.be.toFixed(1):"-").padStart(5)}  pers ${(o.pers==null?"-":Math.round(o.pers*100)+"%").padStart(4)}  vol ${usd(o.vol).padStart(8)}  ${o.sig||""}`;
   const pos = liq.filter(o=>o.r>0 && o.hedge).sort((a,b)=>b.net-a.net).slice(0,10);
@@ -680,7 +687,7 @@ function digestBody() {
   const flips = liq.filter(o=>o.avg3!=null && Math.sign(o.avg3)!==Math.sign(o.r) && Math.abs(o.r) > 0.0002).map(o=>o.s);
   return [
     `Funding Rate Watch — daily summary (${tzParts(CFG.d_tz).date} ${CFG.d_time} ${CFG.d_tz})`, "",
-    `Market: vol-weighted funding ${p1(vwApr)} APR · ${Math.round(all.filter(o=>o.r>0).length/all.length*100)}% of ${all.length} perps positive`,
+    `Market: volume-weighted median funding ${p1(vwApr)} APR · ${Math.round(all.filter(o=>o.r>0).length/all.length*100)}% of ${all.length} perps positive`,
     btc && eth ? `BTC ${pct(btc.r)} (${p1(btc.apr)} APR, net ${p1(btc.net)}) · ETH ${pct(eth.r)} (${p1(eth.apr)} APR, net ${p1(eth.net)})` : "",
     `GO signals: ${liq.filter(o=>o.sig==="GO").length} · at funding cap: ${caps.length}`, "",
     "TOP POSITIVE CARRY (long spot + short perp)", ...(pos.length ? pos.map(line) : ["  none"]), "",

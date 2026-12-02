@@ -19,11 +19,11 @@ Tap a row to open its detail view: the trade legs, whether a hedge exists, cap/f
 
 ### Key metrics
 - **APR** = rate × settlements/day × 365. This accounts for 1h, 4h and 8h intervals.
-- **Net APR** = expected funding over your holding period, minus round-trip fees and slippage, minus borrow cost for reverse carry, annualised. The expected rate is 40 % the live rate and 60 % the 3-day average, once history has loaded.
+- **Net APR** = expected funding over your holding period, minus round-trip fees and slippage, minus borrow cost for reverse carry, annualised. The expected rate is 40 % the live rate and 60 % the 3-day average, once history has loaded. Before that, it assumes only half of the excess over baseline persists.
 - **BE** = number of settlements needed to cover fees.
 - **Pers.** = % of the last 30 settlements with the same sign as now.
 - **Score** (0–100) = net return (50) + liquidity (20) + persistence (15) + hedge on Binance (15). It is capped at 60 when no hedge exists.
-- **Signal**: `GO` means score ≥ 70, net ≥ 20 % and hedgeable. `WATCH` means score ≥ 45.
+- **Signal**: `GO` means score ≥ 70, net ≥ 20 %, hedgeable, and ≥ 60 % persistence. `WATCH` means score ≥ 45.
 - Tags: `S` spot market exists · `M` margin borrow allowed · `C` USDC-margined · `CAP` rate is at its cap/floor.
 
 ## Data
