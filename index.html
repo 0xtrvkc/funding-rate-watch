@@ -185,10 +185,13 @@ table.kv td:first-child{background:var(--head);width:48%}
       <label><span>EmailJS Service ID</span><input id="e_svc" placeholder="service_xxx"></label>
       <label><span>EmailJS Template ID</span><input id="e_tpl" placeholder="template_xxx"></label>
       <label><span>EmailJS Public Key</span><input id="e_key" placeholder="public key"></label>
-      <label><span>Max e-mails per day</span><input type="number" step="1" id="e_max"></label>
+      <label><span>Max alert e-mails per day</span><input type="number" step="1" id="e_max"></label>
+      <label><span>Daily summary e-mail</span><select id="d_on"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label><span>Summary time</span><input type="time" id="d_time"></label>
+      <label><span>Summary time zone</span><input id="d_tz" placeholder="Asia/Bangkok"></label>
       <p>Template must use <code>{{to_email}}</code> as "To", <code>{{subject}}</code> as subject and <code>{{message}}</code> as body. See README. Everything here is stored only in this browser (localStorage).</p>
     </div>
-    <div class="btnrow"><button class="pri" id="save">Save</button><button id="testMail">Send test e-mail</button><button id="testNotif">Test notification</button><button id="reset">Reset defaults</button></div>
+    <div class="btnrow"><button class="pri" id="save">Save</button><button id="testMail">Send test e-mail</button><button id="digestNow">Send summary now</button><button id="testNotif">Test notification</button><button id="reset">Reset defaults</button></div>
   </div>
 </section>
 
@@ -242,7 +245,8 @@ const WS_URLS = [
 const DEF = {
   spotFee:0.1, futFee:0.05, slip:0.05, hold:7, minVol:10, borrow:10, cap:10000, quote:"USDT",
   a_on:1, a_net:30, a_ext:150, a_hedge:1, a_watch:0, a_cool:60, a_notif:1, a_snd:1,
-  e_on:1, e_to:"cryptotrvkc@gmail.com", e_svc:"service_9y0iv4c", e_tpl:"template_ajqezqd", e_key:"Ua5EI7eMDrbIwqghM", e_max:20
+  e_on:1, e_to:"cryptotrvkc@gmail.com", e_svc:"service_9y0iv4c", e_tpl:"template_ajqezqd", e_key:"Ua5EI7eMDrbIwqghM", e_max:20,
+  d_on:1, d_time:"08:00", d_tz:"Asia/Bangkok"
 };
 const LS = k => "frw." + k;
 const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(LS(k))); return v ?? d; } catch { return d; } };
@@ -639,19 +643,68 @@ function mailBody(hits) {
   const lines = hits.map(h => `${h.s.padEnd(14)} rate ${pct(h.r).padStart(9)} /${h.ih}h  APR ${p1(h.apr).padStart(7)}  net ${p1(h.net).padStart(7)}  vol ${usd(h.vol).padStart(8)}  pers ${h.pers==null?"-":Math.round(h.pers*100)+"%"}  ${h.sig||""}  <- ${h.why}`);
   return `Funding Rate Watch — ${new Date().toUTCString()}\n\n${lines.join("\n")}\n\nAssumptions: hold ${CFG.hold}d, round-trip cost ${(costPct()*100).toFixed(2)}%.\nOpen dashboard: ${location.href.split("#")[0]}`;
 }
+async function emailSend(subject, message) {
+  if (!CFG.e_to || !CFG.e_svc || !CFG.e_tpl || !CFG.e_key) { toast("E-mail not configured (Setup tab)"); return false; }
+  try {
+    const r = await fetch("https://api.emailjs.com/api/v1.0/email/send", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({service_id: CFG.e_svc, template_id: CFG.e_tpl, user_id: CFG.e_key,
+        template_params: {to_email: CFG.e_to, subject, message}})});
+    if (!r.ok) throw new Error(await r.text());
+    toast("E-mail sent to " + CFG.e_to); return true;
+  } catch (e) { toast("E-mail failed: " + String(e.message||e).slice(0,80)); return false; }
+}
 async function sendMail(hits, test) {
   const today = new Date().toISOString().slice(0,10);
   if (MAILDAY.d !== today) MAILDAY = {d: today, n: 0};
   if (!test && MAILDAY.n >= +CFG.e_max) return;
-  if (!CFG.e_to || !CFG.e_svc || !CFG.e_tpl || !CFG.e_key) { toast("E-mail not configured (Setup tab)"); return; }
   const subject = test ? "Funding Rate Watch — test e-mail" : `Funding alert: ${hits.slice(0,3).map(h=>h.s+" "+p1(h.apr,0)).join(", ")}${hits.length>3?` +${hits.length-3}`:""}`;
-  try {
-    const r = await fetch("https://api.emailjs.com/api/v1.0/email/send", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({service_id: CFG.e_svc, template_id: CFG.e_tpl, user_id: CFG.e_key,
-        template_params: {to_email: CFG.e_to, subject, message: test ? "If you can read this, e-mail alerts work.\n\n" + mailBody(hits) : mailBody(hits)}})});
-    if (!r.ok) throw new Error(await r.text());
-    MAILDAY.n++; save("mailday", MAILDAY); toast("E-mail sent to " + CFG.e_to);
-  } catch (e) { toast("E-mail failed: " + String(e.message||e).slice(0,80)); }
+  const ok = await emailSend(subject, test ? "If you can read this, e-mail alerts work.\n\n" + mailBody(hits) : mailBody(hits));
+  if (ok) { MAILDAY.n++; save("mailday", MAILDAY); }
+}
+
+/* ---- daily summary e-mail (sent once per day at d_time in d_tz, while the page is open) ---- */
+function tzParts(tz) {
+  let f; try { f = new Intl.DateTimeFormat("en-CA", {timeZone: tz || "Asia/Bangkok", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23"}); }
+  catch { f = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Bangkok", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23"}); }
+  const p = Object.fromEntries(f.formatToParts(new Date()).map(x => [x.type, x.value]));
+  return {date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}`};
+}
+function digestBody() {
+  const all = rows().map(rowCalc), liq = all.filter(liquid);
+  const vwApr = liq.reduce((s,o)=>s+o.apr*(o.vol||0),0) / (liq.reduce((s,o)=>s+(o.vol||0),0) || 1);
+  const btc = S.get("BTCUSDT"), eth = S.get("ETHUSDT");
+  const line = o => `${o.s.padEnd(14)} ${pct(o.r).padStart(9)}/${o.ih}h  APR ${p1(o.apr).padStart(7)}  net ${p1(o.net).padStart(7)}  BE ${(isFinite(o.be)?o.be.toFixed(1):"-").padStart(5)}  pers ${(o.pers==null?"-":Math.round(o.pers*100)+"%").padStart(4)}  vol ${usd(o.vol).padStart(8)}  ${o.sig||""}`;
+  const pos = liq.filter(o=>o.r>0 && o.hedge).sort((a,b)=>b.net-a.net).slice(0,10);
+  const neg = liq.filter(o=>o.r<0 && o.hedge).sort((a,b)=>b.net-a.net).slice(0,5);
+  const caps = all.filter(o=>o.capHit).map(o=>o.s);
+  const flips = liq.filter(o=>o.avg3!=null && Math.sign(o.avg3)!==Math.sign(o.r) && Math.abs(o.r) > 0.0002).map(o=>o.s);
+  return [
+    `Funding Rate Watch — daily summary (${tzParts(CFG.d_tz).date} ${CFG.d_time} ${CFG.d_tz})`, "",
+    `Market: vol-weighted funding ${p1(vwApr)} APR · ${Math.round(all.filter(o=>o.r>0).length/all.length*100)}% of ${all.length} perps positive`,
+    btc && eth ? `BTC ${pct(btc.r)} (${p1(btc.apr)} APR, net ${p1(btc.net)}) · ETH ${pct(eth.r)} (${p1(eth.apr)} APR, net ${p1(eth.net)})` : "",
+    `GO signals: ${liq.filter(o=>o.sig==="GO").length} · at funding cap: ${caps.length}`, "",
+    "TOP POSITIVE CARRY (long spot + short perp)", ...(pos.length ? pos.map(line) : ["  none"]), "",
+    "TOP REVERSE CARRY (short spot via margin + long perp)", ...(neg.length ? neg.map(line) : ["  none"]), "",
+    flips.length ? `Sign flips vs 3-day avg (avoid chasing): ${flips.slice(0,8).join(", ")}` : "",
+    caps.length ? `At cap/floor (extreme crowding): ${caps.slice(0,8).join(", ")}` : "", "",
+    `Assumptions: hold ${CFG.hold}d, round-trip cost ${(costPct()*100).toFixed(2)}%, min volume ${usd(CFG.minVol*1e6)}.`,
+    `Dashboard: ${location.href.split("#")[0]}`
+  ].filter((x,i,a) => x !== "" || a[i-1] !== "").join("\n");
+}
+async function sendDigest(manual) {
+  if (!rows().length) return;
+  const t = tzParts(CFG.d_tz);
+  const ok = await emailSend(`Funding summary ${t.date}${manual ? " (manual)" : ""}`, digestBody());
+  if (ok && !manual) save("digest", t.date);
+}
+let digestBusy = false;
+async function digestTick() {
+  if (!+CFG.d_on || !+CFG.e_on || digestBusy || !rows().length) return;
+  const t = tzParts(CFG.d_tz);
+  if (t.hm < (CFG.d_time || "08:00") || load("digest", "") === t.date) return;
+  digestBusy = true;
+  try { await sleep(20e3); if (load("digest", "") !== t.date) await sendDigest(false); }  // let history load first
+  finally { digestBusy = false; }
 }
 function renderLog() {
   $("acnt").textContent = LOG.length ? "(" + LOG.length + ")" : "";
@@ -664,7 +717,7 @@ function renderLog() {
 /* ================= settings ================= */
 const FIELDS = {s_spotFee:"spotFee", s_futFee:"futFee", s_slip:"slip", s_hold:"hold", s_minVol:"minVol", s_borrow:"borrow", s_cap:"cap", s_quote:"quote",
   a_on:"a_on", a_net:"a_net", a_ext:"a_ext", a_hedge:"a_hedge", a_watch:"a_watch", a_cool:"a_cool", a_notif:"a_notif", a_snd:"a_snd",
-  e_on:"e_on", e_to:"e_to", e_svc:"e_svc", e_tpl:"e_tpl", e_key:"e_key", e_max:"e_max"};
+  e_on:"e_on", e_to:"e_to", e_svc:"e_svc", e_tpl:"e_tpl", e_key:"e_key", e_max:"e_max", d_on:"d_on", d_time:"d_time", d_tz:"d_tz"};
 function fillForm(){ for (const [id,k] of Object.entries(FIELDS)) $(id).value = CFG[k]; }
 function readForm(){ for (const [id,k] of Object.entries(FIELDS)) { const v = $(id).value; CFG[k] = typeof DEF[k] === "number" ? +v : v.trim(); } save("cfg", CFG); }
 
@@ -688,6 +741,7 @@ $("testMail").onclick = () => { readForm(); const o = rows().map(rowCalc).sort((
   sendMail(o.map(x=>({s:x.s,why:"test",r:x.r,apr:x.apr,net:x.net,ih:x.ih,vol:x.vol,sig:x.sig,pers:x.pers})), true); };
 $("testNotif").onclick = async () => { if (!("Notification" in window)) return toast("Notifications not supported (iOS: add to Home Screen first)");
   const p = await Notification.requestPermission(); if (p === "granted") new Notification("Funding Rate Watch", {body:"Notifications work."}); else toast("Permission: " + p); beep(); };
+$("digestNow").onclick = () => { readForm(); sendDigest(true); };
 $("clrLog").onclick = () => { LOG = []; save("log", LOG); renderLog(); };
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (Date.now() - lastWs > 15e3) { connectWs(); loadPremium().then(scheduleRender).catch(()=>{}); } } });
@@ -711,6 +765,7 @@ async function boot() {
   setInterval(() => loadTicker().then(scheduleRender).catch(()=>{}), 60e3);
   setInterval(() => loadMeta().then(loadSpot).catch(()=>{}), 10*60e3);
   setInterval(histQueue, 5*60e3);
+  setInterval(digestTick, 60e3); setTimeout(digestTick, 5e3);
   setInterval(scheduleRender, 5e3); // keep countdowns ticking even if ws is quiet
 }
 boot();

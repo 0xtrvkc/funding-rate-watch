@@ -51,6 +51,8 @@ A static page cannot send e-mail by itself, so it relays through [EmailJS](https
 
 Settings, including your address, are stored only in that browser's `localStorage` and are never committed to this repository. Each evaluation cycle sends at most one e-mail. Each symbol has a cooldown, and there is a daily cap (default 20).
 
+**Daily summary:** one e-mail a day at **08:00 Asia/Bangkok** (you can change the time and time zone in Setup). It contains the market regime, BTC/ETH funding, the top 10 hedgeable positive-carry trades, the top 5 reverse-carry trades, sign flips, and coins at their cap. If the page wasn't open at 08:00, the summary is sent as soon as you next open it that day. **Send summary now** sends one on demand.
+
 **Limitation:** alerts only run while the page is open. Phones pause background tabs, so for 24/7 alerts keep the page open on a desktop or another always-on device.
 
 ## Hosting on GitHub Pages
