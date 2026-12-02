@@ -138,6 +138,10 @@ table.kv td:first-child{background:var(--head);width:48%}
     <div class="sec"><h3>▼ Reverse carry <small>short spot (margin) + long perp</small></h3>
       <div class="wrap"><table id="tNeg"></table></div></div>
   </div>
+  <div class="sec"><h3>Data check <small>automatic cross-check every 60 s</small><span class="sp"></span><button id="verifyNow">Check now</button></h3>
+    <div class="wrap"><table id="tChk"></table></div>
+    <ul class="ins" id="chkList"></ul>
+  </div>
   <div class="sec"><h3>Funding distribution <small>APR buckets, all perps</small></h3>
     <div class="hist" id="hist"></div><div class="histx" id="histx"></div>
   </div>
@@ -231,6 +235,7 @@ table.kv td:first-child{background:var(--head);width:48%}
 <ul><li><span class="g">&nbsp;ENTER&nbsp;</span> paying this side ≥ 1 day, 7-day average pays, not fading, not a fresh spike, reasonably stable.</li>
 <li><span class="y">&nbsp;WAIT&nbsp;</span> fresh spike (z-score &gt; 2.5 vs 30 days), regime &lt; 24 h old, weakening, or swinging too much — check again after 1–2 settlements.</li>
 <li><span class="r">&nbsp;AVOID&nbsp;</span> 7-day average didn't pay this side, sign flips often, or funding is collapsing. Also a good <b>exit</b> signal for positions you hold.</li></ul>
+<p><b>Data check</b> (bottom of Dashboard): every 60 s the live WebSocket values are compared with an independent REST snapshot, and every perp is sanity-checked (next-funding time fits its interval, rate inside cap/floor, mark ≈ index, updates are fresh). After each settlement the settled rate from history is compared with what was shown just before it. Problem symbols get a <span class="r2">⚠</span> and can never be GO.</p>
 <p><b>Signal:</b> <span class="g">&nbsp;GO&nbsp;</span> score ≥ 70, net APR ≥ 20 %, hedgeable, and History = ENTER. <span class="y">&nbsp;WATCH&nbsp;</span> score ≥ 45. Blank = not worth the fees.</p>
 <h4>4. What usually goes wrong</h4>
 <ul>
@@ -314,7 +319,68 @@ async function getJSON(url, tries=2) {
   }
 }
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none",2500); }
-function setStatus(cls, txt){ $("dot").className = "dot " + cls; $("stx").textContent = txt + " · hist " + HIST.size + (histErr ? " ⚠" : ""); $("stx").title = histErr ? "History error: " + histErr : ""; }
+function setStatus(cls, txt){ $("dot").className = "dot " + cls;
+  const chk = CHK.t ? (CHK.ok ? " · ✓ verified" : " · ⚠ " + CHK.bad.size + " issue" + (CHK.bad.size===1?"":"s")) : "";
+  $("stx").textContent = txt + " · hist " + HIST.size + (histErr ? " ⚠" : "") + chk; $("stx").title = histErr ? "History error: " + histErr : ""; }
+
+/* ================= data verification =================
+   1. Cross-source: live WebSocket values vs an independent REST snapshot (premiumIndex).
+   2. Sanity: rate inside cap/floor, next-funding time consistent with interval, mark≈index, fresh updates.
+   3. History: latest settled rate vs the rate shown just before that settlement.                       */
+const CHK = {t: 0, ok: true, bad: new Map(), stats: {}, preSettle: new Map()};
+async function verifyData() {
+  if (!S.size) return;
+  const now = Date.now(), bad = new Map(), st = {checked:0, xsrc:0, xsrcBad:0, time:0, cap:0, basis:0, stale:0, settle:0, settleBad:0};
+  let pi = null;
+  try { pi = await getJSON(FAPI + "/fapi/v1/premiumIndex"); } catch (e) { st.restErr = String(e.message||e).slice(0,60); }
+  const wsLive = now - lastWs < 20e3;
+  if (pi) for (const x of pi) {
+    const o = S.get(x.symbol); if (!o || o.r == null) continue;
+    st.checked++;
+    // 1. cross-source (only meaningful while the WebSocket is feeding values)
+    if (wsLive && o.u) {
+      st.xsrc++;
+      const rr = +x.lastFundingRate, tol = Math.max(0.00003, Math.abs(rr) * 0.15);
+      if (Math.abs(rr - o.r) > tol) { st.xsrcBad++; bad.set(o.s, `live ${pct(o.r)} vs REST ${pct(rr)}`); }
+      else if (Math.abs(+x.nextFundingTime - o.T) > 60e3 && Math.abs(+x.nextFundingTime - now) > 60e3) { st.xsrcBad++; bad.set(o.s, "next-funding time differs between sources"); }
+    }
+  }
+  for (const o of S.values()) {
+    if (o.r == null) continue;
+    const left = o.T - now, ih = (o.ih || 8) * 36e5;
+    if (!(left > -120e3 && left <= ih + 120e3)) { st.time++; bad.set(o.s, `next funding in ${cd(left)} doesn't fit a ${o.ih}h interval`); }
+    if (o.cap != null && (o.r > o.cap * 1.001 || o.r < o.floor * 1.001)) { st.cap++; bad.set(o.s, `rate ${pct(o.r)} outside cap/floor`); }
+    if (o.mark && o.index && Math.abs(o.mark - o.index) / o.index > 0.05) { st.basis++; bad.set(o.s, `mark/index differ ${pct((o.mark-o.index)/o.index,2)}`); }
+    if (wsLive && o.u && now - o.u > 60e3) { st.stale++; bad.set(o.s, `no live update for ${Math.round((now-o.u)/1000)}s`); }
+    // remember the rate shortly before each settlement, to compare with the settled history later
+    if (left > 0 && left < 3*60e3) CHK.preSettle.set(o.s + "@" + o.T, o.r);
+  }
+  // 3. history check: settled rate should be close to what was shown in the last minutes before settlement
+  for (const [k, shown] of CHK.preSettle) {
+    const [sym, T] = k.split("@"), h = HIST.get(sym);
+    if (now - +T > 6*36e5) { CHK.preSettle.delete(k); continue; }
+    if (!h || h.t < +T + 60e3) continue;
+    const hit = h.rates.find(x => Math.abs(x.t - +T) < 60e3); if (!hit) continue;
+    st.settle++; CHK.preSettle.delete(k);
+    if (Math.abs(hit.r - shown) > Math.max(0.00005, Math.abs(hit.r) * 0.2)) { st.settleBad++; bad.set(sym, `settled ${pct(hit.r)} vs shown ${pct(shown)} before settlement`); }
+  }
+  Object.assign(CHK, {t: now, bad, stats: st, ok: !bad.size && !st.restErr});
+  renderCheck(); scheduleRender();
+}
+function renderCheck() {
+  const st = CHK.stats; if (!CHK.t) return;
+  const cell = (n, good) => `<td class="num ${n ? (good ? "g" : "r") : "g"}">${n}</td>`;
+  $("tChk").innerHTML = `<thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody>
+    <tr><td>Live stream vs REST snapshot</td>${st.restErr ? '<td class="r">error</td>' : cell(st.xsrcBad)}<td>${st.restErr ? esc(st.restErr) : st.xsrc ? `${st.xsrc - st.xsrcBad}/${st.xsrc} perps agree` : "WebSocket not live — values come from REST only"}</td></tr>
+    <tr><td>Next-funding time fits interval</td>${cell(st.time)}<td>${st.checked || S.size} perps</td></tr>
+    <tr><td>Rate inside cap/floor</td>${cell(st.cap)}<td>where Binance publishes a cap</td></tr>
+    <tr><td>Mark vs index &lt; 5 %</td>${cell(st.basis)}<td>large gaps = bad tick or halted market</td></tr>
+    <tr><td>Fresh live updates</td>${cell(st.stale)}<td>no update &gt; 60 s</td></tr>
+    <tr><td>Settled rate vs shown before settlement</td>${cell(st.settleBad)}<td>${st.settle ? `${st.settle - st.settleBad}/${st.settle} recent settlements match` : "builds up after the next settlement"}</td></tr>
+    </tbody>`;
+  $("chkList").innerHTML = CHK.bad.size ? [...CHK.bad].slice(0, 12).map(([k,v]) => `<li><b>${esc(k)}</b> — ${esc(v)}</li>`).join("") + (CHK.bad.size > 12 ? `<li class="m">+${CHK.bad.size-12} more (⚠ in tables)</li>` : "")
+    : `<li class="g2">All checks passed · ${new Date(CHK.t).toLocaleTimeString()}</li>`;
+}
 
 /* ================= metrics ================= */
 function costPct() { return (2*CFG.spotFee + 2*CFG.futFee + +CFG.slip) / 100; } // round trip, fraction
@@ -353,7 +419,7 @@ function rowCalc(o) {
   const sHedge = o.hedge ? 15 : 0;
   o.score = Math.round(sNet + sLiq + sPers + sHedge);
   if (!o.hedge) o.score = Math.min(o.score, 60);   // not executable on Binance alone
-  o.sig = (o.score >= 70 && o.net >= 20 && o.hedge && o.hv === "ENTER") ? "GO" : o.score >= 45 && o.net > 0 && o.hv !== "AVOID" ? "WATCH" : "";
+  o.sig = (o.score >= 70 && o.net >= 20 && o.hedge && o.hv === "ENTER" && !CHK.bad.has(o.s)) ? "GO" : o.score >= 45 && o.net > 0 && o.hv !== "AVOID" ? "WATCH" : "";
   return o;
 }
 /* Funding-history analysis. All "direction" measures are relative to the side you would trade:
@@ -492,7 +558,7 @@ function connectWs() {
     let arr; try { arr = JSON.parse(ev.data); } catch { return; }
     if (!Array.isArray(arr)) arr = arr.data || [arr];
     for (const x of arr) { const o = S.get(x.s); if (!o) continue;
-      if (x.r !== "" && x.r != null) o.r = +x.r; o.mark = +x.p; o.index = +x.i; o.T = +x.T; }
+      if (x.r !== "" && x.r != null) o.r = +x.r; o.mark = +x.p; o.index = +x.i; o.T = +x.T; o.u = Date.now(); }
     scheduleRender();
   };
   ws.onclose = () => { if (!got) wsIdx++; clearTimeout(wsTimer); wsTimer = setTimeout(connectWs, got ? 2000 : 5000); };
@@ -518,7 +584,7 @@ function trendTxt(o){ if (o.trend==null) return '<span class="m">·</span>'; ret
 function rateCls(r){ if (r == null) return ""; if (r > 0.0001001) return "g"; if (r < 0) return "r"; return ""; }
 function netCls(n){ return n >= 20 ? "g" : n >= 0 ? "" : "r2"; }
 function sigCell(o){ return `<td class="sig ${o.sig==="GO"?"g":o.sig==="WATCH"?"y":""}">${o.sig||""}</td>`; }
-function symCell(o){ return `<td class="sym">${esc(o.s.replace(/USDT$|USDC$/, ""))}${o.quote==="USDC"?'<span class="tag">C</span>':""}${o.spot?'<span class="tag">S</span>':""}${o.margin?'<span class="tag">M</span>':""}${o.capHit?'<span class="tag cap">CAP</span>':""}</td>`; }
+function symCell(o){ return `<td class="sym">${CHK.bad.has(o.s)?'<span class="r2" title="'+esc(CHK.bad.get(o.s))+'">⚠</span> ':""}${esc(o.s.replace(/USDT$|USDC$/, ""))}${o.quote==="USDC"?'<span class="tag">C</span>':""}${o.spot?'<span class="tag">S</span>':""}${o.margin?'<span class="tag">M</span>':""}${o.capHit?'<span class="tag cap">CAP</span>':""}</td>`; }
 
 const COLS = {
   rn:    {h:"#",    cls:"rn"},
@@ -879,6 +945,7 @@ $("testMail").onclick = () => { readForm(); const o = rows().map(rowCalc).sort((
 $("testNotif").onclick = async () => { if (!("Notification" in window)) return toast("Notifications not supported (iOS: add to Home Screen first)");
   const p = await Notification.requestPermission(); if (p === "granted") new Notification("Funding Rate Watch", {body:"Notifications work."}); else toast("Permission: " + p); beep(); };
 $("digestNow").onclick = () => { readForm(); sendDigest(true); };
+$("verifyNow").onclick = () => { $("chkList").innerHTML = '<li class="m">Checking…</li>'; verifyData(); };
 $("clrLog").onclick = () => { LOG = []; save("log", LOG); renderLog(); };
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (Date.now() - lastWs > 15e3) { connectWs(); loadPremium().then(scheduleRender).catch(()=>{}); } } });
@@ -900,6 +967,7 @@ async function boot() {
     setTimeout(boot, 15000); return;
   }
   setInterval(() => loadTicker().then(scheduleRender).catch(()=>{}), 60e3);
+  setTimeout(verifyData, 8e3); setInterval(verifyData, 60e3);
   setInterval(() => loadMeta().then(loadSpot).catch(()=>{}), 10*60e3);
   setInterval(histQueue, 5*60e3);
   setInterval(digestTick, 60e3); setTimeout(digestTick, 5e3);

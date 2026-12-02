@@ -32,6 +32,8 @@ Tap a row to open its detail view: the trade legs, whether a hedge exists, cap/f
 
 ## Data
 
+**Self-check:** every 60 s the dashboard compares the live stream with a separate REST snapshot. It also checks that each perp's next-funding time fits its interval, the rate is inside its cap/floor, mark ≈ index, and updates are fresh. After each settlement it compares the settled rate with what was shown just before. Results are in the **Data check** section and in the status bar (`✓ verified` / `⚠ n issues`). Flagged symbols show ⚠ and are never GO.
+
 All data comes from public Binance endpoints and is called directly from the browser:
 - `wss://fstream.binance.com/ws/!markPrice@arr@1s`: funding, mark, index and next time for every perp, once per second. If the socket goes quiet, the page falls back to REST polling.
 - REST `premiumIndex`, `fundingInfo` (interval and caps), `ticker/24hr`, `exchangeInfo`, `fundingRate` (history, loaded for the top ~24 candidates and your watchlist) and `openInterest`.
