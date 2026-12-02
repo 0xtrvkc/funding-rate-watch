@@ -53,6 +53,7 @@ body{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
 .wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{border-collapse:collapse;width:100%}
 th,td{border:1px solid var(--grid);padding:3px 5px;height:24px}
+@media(max-width:699px){th,td{padding:3px 3px}td.rn,th.rn{width:20px}}
 th{background:var(--head);font-weight:600;position:sticky;top:0;z-index:2;white-space:nowrap;cursor:pointer;user-select:none;text-align:center}
 th.s-asc::after{content:" ▲";font-size:9px}th.s-desc::after{content:" ▼";font-size:9px}
 td.rn,th.rn{background:var(--head);color:var(--mute);text-align:center;width:28px;font-size:11px}
@@ -225,7 +226,7 @@ table.kv td:first-child{background:var(--head);width:48%}
 <p><b>Positive carry (cash-and-carry):</b> buy spot + short the same notional of the perp at 1–2× leverage. Delta-neutral; you receive funding each interval. Requires a spot market (<span class="tag">S</span>).</p>
 <p><b>Reverse carry:</b> when funding is negative, long the perp + short spot via margin borrow (<span class="tag">M</span>). The borrow interest eats into return — set an estimate in Setup. Borrow availability can run out on hot coins.</p>
 <h4>3. Reading the columns</h4>
-<p><b>Funding</b> = current estimated rate per interval. <b>APR</b> = rate × settlements/day × 365. <b>Net APR</b> = expected annualised return after round-trip fees + slippage (+ borrow for reverse) for your holding period; the expectation blends the live rate (40 %) with the 3-day average (60 %); before history loads it assumes only half of the excess over the 0.01 % baseline persists (spikes mean-revert). <b>Basis</b> = (mark − index)/index: you lock this spread in at entry and give it back at exit; entering when basis is strongly in your favour adds return. <b>BE</b> = break-even, number of settlements needed to cover fees. <b>Pers.</b> = share of the last ~30 settlements with the same sign. <b>Score</b> 0–100 = net return + liquidity + persistence + hedge availability.</p>
+<p><b>Funding</b> = current estimated rate per interval. <b>APR</b> = rate × settlements/day × 365. <b>Net APR</b> = expected annualised return after round-trip fees + slippage (+ borrow for reverse) for your holding period; the expectation blends the live rate (40 %) with the 3-day average (60 %); before history loads it assumes only half of the excess over the 0.01 % baseline persists (spikes mean-revert). <b>Basis</b> = (mark − index)/index: you lock this spread in at entry and give it back at exit; entering when basis is strongly in your favour adds return. <b>%/d, %/wk, %/mo</b> = profit as % of position size if you enter now and exit after 1, 7 or 30 days: expected funding − borrow (reverse) − one set of round-trip fees. %/day is usually negative because the fees are paid up front — that is normal; it shows how long you must hold. <b>BE</b> = break-even, number of settlements needed to cover fees. <b>Pers.</b> = share of the last ~30 settlements with the same sign. <b>Score</b> 0–100 = net return + liquidity + persistence + hedge availability.</p>
 <p><b>Signal:</b> <span class="g">&nbsp;GO&nbsp;</span> score ≥ 70, net APR ≥ 20 %, hedgeable, and ≥ 60 % persistence (history must be loaded). <span class="y">&nbsp;WATCH&nbsp;</span> score ≥ 45. Blank = not worth the fees.</p>
 <h4>4. What usually goes wrong</h4>
 <ul>
@@ -334,6 +335,9 @@ function rowCalc(o) {
   const H = Math.max(1, +CFG.hold);
   const borrowDaily = dir < 0 ? (+CFG.borrow/100)/365 : 0;
   o.net = ((daily - borrowDaily) * H - costPct()) / H * 365 * 100;
+  // % profit on position size if you enter now and exit after N days (expected funding − borrow − round-trip fees)
+  const pnl = N => ((daily - borrowDaily) * N - costPct()) * 100;
+  o.d1 = pnl(1); o.d7 = pnl(7); o.d30 = pnl(30);
   o.be = Math.abs(o.r) > 0 ? costPct() / Math.abs(o.r) : Infinity;
   o.hedge = dir > 0 ? !!o.spot : !!o.margin;
   o.capHit = o.cap != null && (o.r >= o.cap*0.98 || o.r <= o.floor*0.98);
@@ -474,6 +478,9 @@ const COLS = {
   next:  {h:"Next", k:"T", f:o=>`<td class="num">${cd(o.T - Date.now())}</td>`},
   vol:   {h:"Vol 24h", k:"vol", f:o=>`<td class="num ${liquid(o)?"":"m"}">${usd(o.vol)}</td>`},
   chg:   {h:"24h %", k:"chg", f:o=>`<td class="num ${o.chg>=0?"g2":"r2"}">${p1(o.chg)}</td>`},
+  d1:    {h:"%/d", k:"d1", f:o=>`<td class="num ${o.d1>0?"g":"r2"}">${p1(o.d1,2)}</td>`},
+  d7:    {h:"%/wk", k:"d7", f:o=>`<td class="num ${o.d7>0?"g":"r2"}">${p1(o.d7,2)}</td>`},
+  d30:   {h:"%/mo", k:"d30", f:o=>`<td class="num ${o.d30>0?"g":"r2"}">${p1(o.d30,2)}</td>`},
   score: {h:"Score", k:"score", f:o=>`<td class="num"><b>${o.score}</b></td>`},
   sig:   {h:"Signal", k:"sig", f:sigCell}
 };
@@ -543,8 +550,8 @@ function render() {
   $("ins").innerHTML = ins.map(x=>`<li>${x}</li>`).join("");
 
   // top tables
-  const dashCols = ["rn","sym","r","net","vol","sig"];
-  const wide = window.innerWidth >= 700 ? ["rn","sym","r","ih","apr","net","be","pers","next","vol","score","sig"] : dashCols;
+  const dashCols = ["rn","sym","r","d1","d7","d30","sig"];
+  const wide = window.innerWidth >= 700 ? ["rn","sym","r","ih","apr","net","d1","d7","d30","be","pers","next","vol","score","sig"] : dashCols;
   table($("tPos"), liq.filter(o=>o.r>0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
   table($("tNeg"), liq.filter(o=>o.r<0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
 
@@ -570,13 +577,13 @@ function renderAll(all) {
     && (!$("fHedge").checked || o.hedge) && (!$("fLiq").checked || liquid(o)));
   sortBy(l, sortAll);
   $("allcnt").textContent = `${Math.min(allLimit, l.length)} of ${l.length} rows`;
-  table($("tAll"), l.slice(0, allLimit), ["rn","sym","r","ih","apr","net","basis","be","pers","avg7","next","vol","chg","score","sig"], sortAll,
+  table($("tAll"), l.slice(0, allLimit), ["rn","sym","r","ih","apr","net","d1","d7","d30","basis","be","pers","avg7","next","vol","chg","score","sig"], sortAll,
     k => { sortAll = {k, d: sortAll.k===k ? -sortAll.d : (k==="s"?1:-1)}; renderAll(); });
 }
 function renderWatch(all) {
   all = all || rows().map(rowCalc);
   const l = all.filter(o=>WATCH.has(o.s)).sort((a,b)=>b.net-a.net);
-  table($("tWatch"), l, ["rn","sym","r","ih","apr","net","pers","avg7","next","vol","sig"]);
+  table($("tWatch"), l, ["rn","sym","r","ih","apr","net","d1","d7","d30","pers","avg7","next","vol","sig"]);
 }
 
 /* ================= detail ================= */
@@ -608,6 +615,7 @@ function renderDetail(sym, full) {
     ["Trade", `<b>${esc(dir)}</b>`],
     ["Hedge available", o.r>=0 ? (o.spot ? '<span class="g2">Spot ✓</span>' : '<span class="r2">No spot market — cross-exchange only</span>') : (o.margin ? '<span class="g2">Margin ✓ (check borrow pool)</span>' : '<span class="r2">No margin borrow on Binance</span>')],
     ["Funding (est. next)", `<span class="${rateCls(o.r)}">&nbsp;${pct(o.r)}&nbsp;</span> every ${o.ih}h · ${perDay}×/day`],
+    ["Profit if held 1 day / 1 week / 1 month", `<span class="${o.d1>0?"g2":"r2"}">${p1(o.d1,2)}</span> / <span class="${o.d7>0?"g2":"r2"}">${p1(o.d7,2)}</span> / <b class="${o.d30>0?"g2":"r2"}">${p1(o.d30,2)}</b> <span class="m">(after fees)</span>`],
     ["APR raw / Net (" + CFG.hold + "d)", `${p1(o.apr)} / <b class="${netCls(o.net)}">${p1(o.net)}</b>`],
     ["Cap / Floor", o.cap!=null ? `${pct(o.cap)} / ${pct(o.floor)}${o.capHit?' <span class="tag cap">AT LIMIT</span>':""}` : "default"],
     ["Next settlement", `${new Date(o.T).toLocaleTimeString()} (in ${cd(o.T-Date.now())})`],
@@ -724,7 +732,7 @@ function digestBody() {
   const all = rows().map(rowCalc), liq = all.filter(liquid);
   const vwApr = vwMedian(liq);
   const btc = S.get("BTCUSDT"), eth = S.get("ETHUSDT");
-  const line = o => `${o.s.padEnd(14)} ${pct(o.r).padStart(9)}/${o.ih}h  APR ${p1(o.apr).padStart(7)}  net ${p1(o.net).padStart(7)}  BE ${(isFinite(o.be)?o.be.toFixed(1):"-").padStart(5)}  pers ${(o.pers==null?"-":Math.round(o.pers*100)+"%").padStart(4)}  vol ${usd(o.vol).padStart(8)}  ${o.sig||""}`;
+  const line = o => `${o.s.padEnd(14)} ${pct(o.r).padStart(9)}/${o.ih}h  APR ${p1(o.apr).padStart(7)}  net ${p1(o.net).padStart(7)}  day ${p1(o.d1,2).padStart(7)}  wk ${p1(o.d7,2).padStart(7)}  mo ${p1(o.d30,2).padStart(7)}  BE ${(isFinite(o.be)?o.be.toFixed(1):"-").padStart(5)}  pers ${(o.pers==null?"-":Math.round(o.pers*100)+"%").padStart(4)}  vol ${usd(o.vol).padStart(8)}  ${o.sig||""}`;
   const pos = liq.filter(o=>o.r>0 && o.hedge).sort((a,b)=>b.net-a.net).slice(0,10);
   const neg = liq.filter(o=>o.r<0 && o.hedge).sort((a,b)=>b.net-a.net).slice(0,5);
   const caps = all.filter(o=>o.capHit).map(o=>o.s);

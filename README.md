@@ -20,6 +20,7 @@ Tap a row to open its detail view: the trade legs, whether a hedge exists, cap/f
 ### Key metrics
 - **APR** = rate × settlements/day × 365. This accounts for 1h, 4h and 8h intervals.
 - **Net APR** = expected funding over your holding period, minus round-trip fees and slippage, minus borrow cost for reverse carry, annualised. The expected rate is 40 % the live rate and 60 % the 3-day average, once history has loaded. Before that, it assumes only half of the excess over baseline persists.
+- **%/d, %/wk, %/mo** = profit as % of position size if you enter now and exit after 1, 7 or 30 days, after fees (and borrow cost for reverse carry). %/d is usually negative because the round-trip fees are paid up front.
 - **BE** = number of settlements needed to cover fees.
 - **Pers.** = % of the last 30 settlements with the same sign as now.
 - **Score** (0–100) = net return (50) + liquidity (20) + persistence (15) + hedge on Binance (15). It is capped at 60 when no hedge exists.
