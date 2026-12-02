@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#217346">
+<title>Funding Rate Watch</title>
+<style>
+:root{
+  --grid:#d4d4d4; --head:#f3f3f3; --head2:#e6e6e6; --ink:#1f1f1f; --mute:#6b6b6b;
+  --sel:#217346; --gfill:#c6efce; --gink:#006100; --rfill:#ffc7ce; --rink:#9c0006;
+  --yfill:#ffeb9c; --yink:#7a5b00; --bg:#fff;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:12px/1.35 "Segoe UI",Calibri,Arial,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+body{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+/* top bar (ribbon + formula bar) */
+#bar{position:sticky;top:0;z-index:20;background:var(--head);border-bottom:1px solid var(--grid)}
+#title{display:flex;align-items:center;gap:6px;background:var(--sel);color:#fff;padding:4px 8px;font-weight:600}
+#title .sp{flex:1}
+#status{font-weight:400;font-size:11px;white-space:nowrap}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#bbb;margin-right:4px;vertical-align:middle}
+.dot.ok{background:#6ee26e}.dot.warn{background:#ffd34d}.dot.bad{background:#ff5b5b}
+#fx{display:flex;align-items:stretch;border-top:1px solid var(--grid);background:#fff}
+#fx .nm{width:92px;border-right:1px solid var(--grid);padding:3px 6px;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#fx .fi{padding:3px 6px;color:var(--mute);font-style:italic;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
+/* sheets */
+.sheet{display:none}.sheet.on{display:block}
+.sec{margin:8px 0 0}
+.sec>h3{margin:0;padding:4px 8px;font-size:12px;background:var(--head2);border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);display:flex;gap:6px;align-items:center}
+.sec>h3 small{font-weight:400;color:var(--mute)}
+.sec>h3 .sp{flex:1}
+.wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid var(--grid);padding:3px 5px;height:24px}
+th{background:var(--head);font-weight:600;position:sticky;top:0;z-index:2;white-space:nowrap;cursor:pointer;user-select:none;text-align:center}
+th.s-asc::after{content:" ▲";font-size:9px}th.s-desc::after{content:" ▼";font-size:9px}
+td.rn,th.rn{background:var(--head);color:var(--mute);text-align:center;width:28px;font-size:11px}
+td.sym{font-weight:600;white-space:nowrap;position:sticky;left:0;background:#fff;z-index:1}
+th.sym{position:sticky;left:0;z-index:3}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background-color:#f5faf7}
+tbody tr:hover td.g{background:#b4e5bf}tbody tr:hover td.r{background:#ffb3bd}
+.g{background:var(--gfill);color:var(--gink)}.r{background:var(--rfill);color:var(--rink)}.y{background:var(--yfill);color:var(--yink)}
+.g2{color:var(--gink)}.r2{color:var(--rink)}.m{color:var(--mute)}
+.tag{display:inline-block;font-size:9px;font-weight:600;border:1px solid var(--grid);padding:0 2px;margin-left:3px;color:var(--mute);vertical-align:1px;background:#fff}
+.tag.cap{border-color:#c00;color:#c00}
+.sig{font-weight:700;text-align:center;white-space:nowrap}
+/* KPI grid */
+.kpi{display:grid;grid-template-columns:repeat(2,1fr);border-left:1px solid var(--grid)}
+.kpi div{border-right:1px solid var(--grid);border-bottom:1px solid var(--grid);padding:4px 6px}
+.kpi b{display:block;font-size:15px;font-variant-numeric:tabular-nums}
+.kpi span{color:var(--mute);font-size:11px}
+@media(min-width:700px){.kpi{grid-template-columns:repeat(4,1fr)}}
+@media(min-width:1100px){.kpi{grid-template-columns:repeat(8,1fr)}
+  .duo{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}}
+ul.ins{margin:0;padding:6px 8px 6px 24px}
+ul.ins li{margin:2px 0}
+/* toolbar */
+.tools{display:flex;flex-wrap:wrap;gap:4px;padding:5px 6px;background:#fafafa;border-bottom:1px solid var(--grid)}
+input,select,button{font:inherit;border:1px solid #bdbdbd;background:#fff;padding:4px 6px;border-radius:0;min-height:28px;color:var(--ink)}
+button{background:var(--head);cursor:pointer}button:active{background:var(--head2)}
+button.pri{background:var(--sel);color:#fff;border-color:var(--sel)}
+input[type=search]{flex:1;min-width:110px}
+label.ck{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+/* histogram */
+.hist{display:flex;align-items:flex-end;height:56px;gap:1px;padding:4px 8px;border-bottom:1px solid var(--grid)}
+.hist div{flex:1;background:#9bbfa9;min-height:1px;position:relative}
+.hist div.n{background:#e8a3ad}
+.histx{display:flex;justify-content:space-between;padding:0 8px 4px;color:var(--mute);font-size:10px}
+/* settings form */
+.form{display:grid;grid-template-columns:1fr;border-top:1px solid var(--grid)}
+.form label{display:grid;grid-template-columns:55% 45%;border-bottom:1px solid var(--grid);align-items:center}
+.form label>span{padding:4px 8px;background:var(--head);border-right:1px solid var(--grid);height:100%;display:flex;align-items:center}
+.form label>input,.form label>select{border:0;width:100%;height:100%}
+.form p{margin:0;padding:6px 8px;color:var(--mute);border-bottom:1px solid var(--grid)}
+@media(min-width:700px){.form{grid-template-columns:1fr 1fr}.form p{grid-column:1/-1}}
+.btnrow{display:flex;gap:6px;padding:8px;flex-wrap:wrap}
+/* bottom sheet tabs */
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;background:var(--head);border-top:1px solid #bdbdbd;padding-bottom:env(safe-area-inset-bottom);overflow-x:auto}
+#tabs button{border:0;border-right:1px solid var(--grid);background:transparent;padding:0 12px;height:40px;white-space:nowrap;flex:1 0 auto}
+#tabs button.on{background:#fff;color:var(--sel);font-weight:700;box-shadow:inset 0 3px 0 var(--sel)}
+/* detail drawer */
+#dlg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.35);display:none}
+#dlg.on{display:block}
+#dlg .pn{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:#fff;border-top:2px solid var(--sel);padding-bottom:env(safe-area-inset-bottom)}
+@media(min-width:800px){#dlg .pn{left:auto;top:0;width:480px;max-height:none;border-top:0;border-left:2px solid var(--sel)}}
+#dlg .hd{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--head);border-bottom:1px solid var(--grid);position:sticky;top:0;z-index:3}
+#dlg .hd b{font-size:14px;flex:1}
+table.kv td:first-child{background:var(--head);width:48%}
+.note{padding:6px 8px;color:var(--mute);font-size:11px}
+.guide{padding:4px 10px 14px;max-width:860px;font-size:13px;line-height:1.5}
+.guide h4{margin:14px 0 4px;font-size:13px;border-bottom:1px solid var(--grid)}
+.guide code{background:#f3f3f3;padding:0 3px}
+.empty{padding:10px;color:var(--mute);text-align:center}
+#toast{position:fixed;left:50%;bottom:52px;transform:translateX(-50%);background:#333;color:#fff;padding:6px 10px;display:none;z-index:60;max-width:90vw}
+</style>
+</head>
+<body>
+
+<div id="bar">
+  <div id="title">▦ Funding Rate Watch <span class="sp"></span><span id="status"><span class="dot" id="dot"></span><span id="stx">connecting…</span></span></div>
+  <div id="fx"><div class="nm" id="fxn">A1</div><div class="fi" id="fxf">Binance USDⓈ-M perpetuals · live funding via WebSocket</div></div>
+</div>
+
+<!-- ===================== DASHBOARD ===================== -->
+<section class="sheet on" id="sh-dash">
+  <div class="sec"><h3>Market snapshot <span class="sp"></span><small id="cyc"></small></h3>
+    <div class="kpi" id="kpi"></div>
+  </div>
+  <div class="sec"><h3>Insights <small>auto-generated, refreshes live</small></h3>
+    <ul class="ins" id="ins"><li class="m">Waiting for data…</li></ul>
+  </div>
+  <div class="duo">
+    <div class="sec"><h3>▲ Positive carry <small>long spot + short perp · collect funding</small></h3>
+      <div class="wrap"><table id="tPos"></table></div></div>
+    <div class="sec"><h3>▼ Reverse carry <small>short spot (margin) + long perp</small></h3>
+      <div class="wrap"><table id="tNeg"></table></div></div>
+  </div>
+  <div class="sec"><h3>Funding distribution <small>APR buckets, all perps</small></h3>
+    <div class="hist" id="hist"></div><div class="histx" id="histx"></div>
+  </div>
+  <div class="note">Tap any row for history, persistence, open interest and a position calculator. Net APR = expected funding over your holding period minus round-trip fees (Setup tab).</div>
+</section>
+
+<!-- ===================== ALL ===================== -->
+<section class="sheet" id="sh-all">
+  <div class="tools">
+    <input type="search" id="q" placeholder="Filter symbol…" autocomplete="off">
+    <select id="fDir"><option value="all">All signs</option><option value="pos">Positive</option><option value="neg">Negative</option></select>
+    <select id="fInt"><option value="0">Any interval</option><option value="1">1h</option><option value="4">4h</option><option value="8">8h</option></select>
+    <label class="ck"><input type="checkbox" id="fHedge"> Hedgeable</label>
+    <label class="ck"><input type="checkbox" id="fLiq" checked> Vol ≥ min</label>
+  </div>
+  <div class="wrap"><table id="tAll"></table></div>
+  <div class="btnrow"><button id="more">Show more rows</button><span class="m" id="allcnt"></span></div>
+</section>
+
+<!-- ===================== WATCHLIST ===================== -->
+<section class="sheet" id="sh-watch">
+  <div class="sec"><h3>★ Watchlist <small>tap ☆ in a symbol's detail to add</small></h3>
+    <div class="wrap"><table id="tWatch"></table></div></div>
+</section>
+
+<!-- ===================== ALERTS ===================== -->
+<section class="sheet" id="sh-alert">
+  <div class="sec"><h3>Alert log <span class="sp"></span><button id="clrLog">Clear</button></h3>
+    <div class="wrap"><table id="tLog"></table></div></div>
+  <div class="note">Alerts are evaluated every 15 s while this page is open. Mobile browsers pause background tabs, so keep the page in the foreground (or run it on a desktop) for reliable alerts.</div>
+</section>
+
+<!-- ===================== SETUP ===================== -->
+<section class="sheet" id="sh-set">
+  <div class="sec"><h3>Strategy assumptions</h3>
+    <div class="form">
+      <label><span>Spot fee per side (%)</span><input type="number" step="0.001" id="s_spotFee"></label>
+      <label><span>Futures fee per side (%)</span><input type="number" step="0.001" id="s_futFee"></label>
+      <label><span>Slippage per round trip (%)</span><input type="number" step="0.01" id="s_slip"></label>
+      <label><span>Holding period (days)</span><input type="number" step="1" min="1" id="s_hold"></label>
+      <label><span>Min 24h volume (USD m)</span><input type="number" step="1" id="s_minVol"></label>
+      <label><span>Margin borrow APR est. (%) for reverse carry</span><input type="number" step="0.5" id="s_borrow"></label>
+      <label><span>Capital for calculator (USD)</span><input type="number" step="100" id="s_cap"></label>
+      <label><span>Quote asset</span><select id="s_quote"><option>USDT</option><option>USDC</option><option value="ALL">Both</option></select></label>
+      <p>Defaults = Binance regular-tier taker fees (spot 0.1 %, futures 0.05 %). With BNB discount / VIP / maker orders your cost is lower — enter your own.</p>
+    </div>
+  </div>
+  <div class="sec"><h3>Alert rules</h3>
+    <div class="form">
+      <label><span>Enable alerts</span><select id="a_on"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label><span>Trigger: Net APR ≥ (%)</span><input type="number" step="1" id="a_net"></label>
+      <label><span>Trigger: |raw APR| ≥ (%) extreme</span><input type="number" step="5" id="a_ext"></label>
+      <label><span>Require hedgeable (spot/margin)</span><select id="a_hedge"><option value="1">Yes</option><option value="0">No</option></select></label>
+      <label><span>Only watchlist symbols</span><select id="a_watch"><option value="0">No</option><option value="1">Yes</option></select></label>
+      <label><span>Cooldown per symbol (min)</span><input type="number" step="5" id="a_cool"></label>
+      <label><span>Browser notification</span><select id="a_notif"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label><span>Sound</span><select id="a_snd"><option value="1">On</option><option value="0">Off</option></select></label>
+    </div>
+  </div>
+  <div class="sec"><h3>E-mail alerts <small>via EmailJS (free tier, browser-only)</small></h3>
+    <div class="form">
+      <label><span>Send e-mail</span><select id="e_on"><option value="0">Off</option><option value="1">On</option></select></label>
+      <label><span>To address</span><input type="email" id="e_to" placeholder="you@example.com"></label>
+      <label><span>EmailJS Service ID</span><input id="e_svc" placeholder="service_xxx"></label>
+      <label><span>EmailJS Template ID</span><input id="e_tpl" placeholder="template_xxx"></label>
+      <label><span>EmailJS Public Key</span><input id="e_key" placeholder="public key"></label>
+      <label><span>Max e-mails per day</span><input type="number" step="1" id="e_max"></label>
+      <p>Template must use <code>{{to_email}}</code> as "To", <code>{{subject}}</code> as subject and <code>{{message}}</code> as body. See README. Everything here is stored only in this browser (localStorage).</p>
+    </div>
+    <div class="btnrow"><button class="pri" id="save">Save</button><button id="testMail">Send test e-mail</button><button id="testNotif">Test notification</button><button id="reset">Reset defaults</button></div>
+  </div>
+</section>
+
+<!-- ===================== GUIDE ===================== -->
+<section class="sheet" id="sh-guide"><div class="guide">
+<h4>1. How Binance funding works</h4>
+<p>Every perpetual settles funding between longs and shorts at fixed times (most at 00:00/08:00/16:00 UTC = 8 h; many alts are 4 h, some 1 h — shown in the <b>Int</b> column). Positive rate → longs pay shorts. Negative → shorts pay longs. You only pay/receive if you hold a position at the exact settlement timestamp; the payment = position notional (mark price) × rate.</p>
+<p>Formula: <code>F = Premium Index + clamp(Interest − Premium, −0.05 %, +0.05 %)</code>, with interest fixed at 0.03 %/day (= <b>0.01 % per 8 h ≈ 10.95 % APR</b>). That is why most coins sit at exactly 0.0100 %: it is the <i>baseline</i>, not a signal. Each symbol also has a cap/floor; a <span class="tag cap">CAP</span> tag means the rate is pinned at its limit — extreme crowding, often with a lowered interval.</p>
+<p>The rate shown live is the <i>estimated</i> rate for the next settlement; it moves until the timestamp and is locked at settlement.</p>
+<h4>2. The trades</h4>
+<p><b>Positive carry (cash-and-carry):</b> buy spot + short the same notional of the perp at 1–2× leverage. Delta-neutral; you receive funding each interval. Requires a spot market (<span class="tag">S</span>).</p>
+<p><b>Reverse carry:</b> when funding is negative, long the perp + short spot via margin borrow (<span class="tag">M</span>). The borrow interest eats into return — set an estimate in Setup. Borrow availability can run out on hot coins.</p>
+<h4>3. Reading the columns</h4>
+<p><b>Funding</b> = current estimated rate per interval. <b>APR</b> = rate × settlements/day × 365. <b>Net APR</b> = expected annualised return after round-trip fees + slippage (+ borrow for reverse) for your holding period; the expectation blends the live rate with the 3-day average when history is loaded (persistence matters more than today's spike). <b>Basis</b> = (mark − index)/index: you lock this spread in at entry and give it back at exit; entering when basis is strongly in your favour adds return. <b>BE</b> = break-even, number of settlements needed to cover fees. <b>Pers.</b> = share of the last ~30 settlements with the same sign. <b>Score</b> 0–100 = net return + liquidity + persistence + hedge availability.</p>
+<p><b>Signal:</b> <span class="g">&nbsp;GO&nbsp;</span> score ≥ 70, net APR ≥ 20 %, hedgeable. <span class="y">&nbsp;WATCH&nbsp;</span> score ≥ 45. Blank = not worth the fees.</p>
+<h4>4. What usually goes wrong</h4>
+<ul>
+<li><b>Funding flips.</b> Spikes mean-revert fast — often within 1–3 settlements. Entering on a single extreme print and paying 0.3 % fees frequently loses money. Check Pers. and the history bars.</li>
+<li><b>Short-leg liquidation.</b> The perp short can be liquidated in a squeeze even though you are hedged with spot (spot sits in another wallet). Keep leverage ≤ 2×, or use Portfolio Margin.</li>
+<li><b>Thin markets.</b> Extreme negative funding on small caps often precedes violent short squeezes, delistings or token unlocks; slippage destroys the edge. Respect the min-volume filter.</li>
+<li><b>Interval changes.</b> Binance can cut the interval to 1 h–4 h when rates hit caps; your income per day changes accordingly (this page re-reads intervals every 10 min).</li>
+<li><b>Exit basis.</b> If the perp trades at a premium when you entered and a discount when you exit, the basis loss offsets funding.</li>
+</ul>
+<h4>5. Quick decision checklist</h4>
+<ol><li>Signal GO, Pers. ≥ 70 %, Vol ≥ $20 m.</li><li>BE ≤ 3 settlements.</li><li>Basis at entry not against you.</li><li>Open interest rising with the funding (crowding is real, not a one-off print).</li><li>Size so the perp leg survives a +50 % move.</li></ol>
+<h4>Data sources</h4>
+<p>Public Binance endpoints straight from your browser: WebSocket <code>!markPrice@arr@1s</code> (rate, mark, index, next time — every second), REST <code>premiumIndex</code>, <code>fundingInfo</code>, <code>ticker/24hr</code>, <code>exchangeInfo</code>, <code>fundingRate</code> (history), <code>openInterest</code>, and spot <code>exchangeInfo</code> for hedge availability. Nothing is sent anywhere else except EmailJS if you enable it. Not financial advice.</p>
+</div></section>
+
+<div id="dlg"><div class="pn" id="dlgp"></div></div>
+<div id="toast"></div>
+
+<nav id="tabs">
+  <button data-t="dash" class="on">Dashboard</button>
+  <button data-t="all">All</button>
+  <button data-t="watch">★ Watch</button>
+  <button data-t="alert">Alerts <span id="acnt"></span></button>
+  <button data-t="set">Setup</button>
+  <button data-t="guide">Guide</button>
+</nav>
+
+<script>
+"use strict";
+/* ================= config ================= */
+const FAPI = "https://fapi.binance.com";
+const SAPI = ["https://api.binance.com", "https://data-api.binance.vision"];
+const WS_URLS = [
+  "wss://fstream.binance.com/ws/!markPrice@arr@1s",
+  "wss://fstream.binance.com/market/ws/!markPrice@arr@1s"
+];
+const DEF = {
+  spotFee:0.1, futFee:0.05, slip:0.05, hold:7, minVol:10, borrow:10, cap:10000, quote:"USDT",
+  a_on:1, a_net:30, a_ext:150, a_hedge:1, a_watch:0, a_cool:60, a_notif:1, a_snd:1,
+  e_on:0, e_to:"", e_svc:"", e_tpl:"", e_key:"", e_max:20
+};
+const LS = k => "frw." + k;
+const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(LS(k))); return v ?? d; } catch { return d; } };
+const save = (k, v) => localStorage.setItem(LS(k), JSON.stringify(v));
+
+let CFG = Object.assign({}, DEF, load("cfg", {}));
+let WATCH = new Set(load("watch", []));
+let LOG = load("log", []);
+let SENT = load("sent", {});            // symbol -> last alert ts
+let MAILDAY = load("mailday", {d:"", n:0});
+
+/* ================= state ================= */
+const S = new Map();      // symbol -> row object
+const HIST = new Map();   // symbol -> {t, rates:[{t,r}]}
+let lastWs = 0, wsIdx = 0, ws = null, wsTimer = null, restPoll = null;
+let sortAll = {k:"score", d:-1}, allLimit = 100, curTab = "dash", openSym = null;
+
+/* ================= utils ================= */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = (x, d=4) => (x == null || !isFinite(x)) ? "–" : (x*100).toFixed(d) + "%";
+const p1 = (x, d=1) => (x == null || !isFinite(x)) ? "–" : x.toFixed(d) + "%";
+const usd = x => { if (x == null || !isFinite(x)) return "–"; const a = Math.abs(x);
+  return (x<0?"-":"") + "$" + (a>=1e9 ? (a/1e9).toFixed(2)+"b" : a>=1e6 ? (a/1e6).toFixed(1)+"m" : a>=1e3 ? (a/1e3).toFixed(1)+"k" : a.toFixed(2)); };
+const cd = ms => { if (!(ms > 0)) return "now"; const m = Math.floor(ms/60000), h = Math.floor(m/60);
+  return h ? h + "h" + String(m%60).padStart(2,"0") : m + "m"; };
+const clamp = (x,a,b) => Math.max(a, Math.min(b, x));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function getJSON(url, tries=2) {
+  for (let i=0;; i++) {
+    try { const r = await fetch(url, {cache:"no-store"}); if (!r.ok) throw new Error(r.status + " " + url); return await r.json(); }
+    catch (e) { if (i >= tries-1) throw e; await sleep(800*(i+1)); }
+  }
+}
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none",2500); }
+function setStatus(cls, txt){ $("dot").className = "dot " + cls; $("stx").textContent = txt; }
+
+/* ================= metrics ================= */
+function costPct() { return (2*CFG.spotFee + 2*CFG.futFee + +CFG.slip) / 100; } // round trip, fraction
+function rowCalc(o) {
+  const ih = o.ih || 8, perDay = 24/ih;
+  o.apr = o.r * perDay * 365 * 100;
+  o.basis = (o.mark && o.index) ? (o.mark - o.index)/o.index : null;
+  const h = HIST.get(o.s);
+  let exp = o.r, pers = null, avg3 = null, avg7 = null, avg30 = null;
+  if (h && h.rates.length) {
+    const rs = h.rates, now = Date.now();
+    const avgSince = days => { const a = rs.filter(x => x.t >= now - days*864e5); return a.length ? a.reduce((s,x)=>s+x.r,0)/a.length : null; };
+    avg3 = avgSince(3); avg7 = avgSince(7); avg30 = avgSince(30);
+    const last = rs.slice(-30), sg = Math.sign(o.r) || 1;
+    pers = last.filter(x => Math.sign(x.r) === sg).length / last.length;
+    if (avg3 != null) exp = 0.4*o.r + 0.6*avg3;
+  }
+  Object.assign(o, {avg3, avg7, avg30, pers});
+  const dir = o.r >= 0 ? 1 : -1;                  // 1 = positive carry, -1 = reverse
+  const daily = exp * dir * perDay;               // expected funding earned per day (fraction, can be <0 if flipping)
+  const H = Math.max(1, +CFG.hold);
+  const borrowDaily = dir < 0 ? (+CFG.borrow/100)/365 : 0;
+  o.net = ((daily - borrowDaily) * H - costPct()) / H * 365 * 100;
+  o.be = Math.abs(o.r) > 0 ? costPct() / Math.abs(o.r) : Infinity;
+  o.hedge = dir > 0 ? !!o.spot : !!o.margin;
+  o.capHit = o.cap != null && (o.r >= o.cap*0.98 || o.r <= o.floor*0.98);
+  // score
+  const sNet = clamp(o.net/60, 0, 1) * 50;
+  const sLiq = o.vol ? clamp((Math.log10(o.vol) - 6) / 3, 0, 1) * 20 : 0;
+  const sPers = pers == null ? 7 : pers * 15;
+  const sHedge = o.hedge ? 15 : 0;
+  o.score = Math.round(sNet + sLiq + sPers + sHedge);
+  if (!o.hedge) o.score = Math.min(o.score, 60);   // not executable on Binance alone
+  o.sig = (o.score >= 70 && o.net >= 20 && o.hedge) ? "GO" : o.score >= 45 && o.net > 0 ? "WATCH" : "";
+  return o;
+}
+function liquid(o){ return (o.vol||0) >= CFG.minVol*1e6; }
+function quoteOk(o){ return CFG.quote === "ALL" || o.quote === CFG.quote; }
+function rows(){ const a=[]; for (const o of S.values()) if (o.r != null && quoteOk(o)) a.push(o); return a; }
+
+/* ================= data loading ================= */
+async function loadMeta() {
+  const [ex, fi] = await Promise.all([getJSON(FAPI + "/fapi/v1/exchangeInfo"), getJSON(FAPI + "/fapi/v1/fundingInfo").catch(()=>[])]);
+  const fiMap = new Map(fi.map(x => [x.symbol, x]));
+  for (const s of ex.symbols) {
+    if (s.contractType !== "PERPETUAL" || s.status !== "TRADING") continue;
+    const o = S.get(s.symbol) || {s:s.symbol};
+    o.base = s.baseAsset; o.quote = s.quoteAsset; o.onboard = s.onboardDate;
+    const f = fiMap.get(s.symbol);
+    o.ih = f ? +f.fundingIntervalHours : (o.ih || 8);
+    o.cap = f ? +f.adjustedFundingRateCap : null; o.floor = f ? +f.adjustedFundingRateFloor : null;
+    S.set(s.symbol, o);
+  }
+  const live = new Set(ex.symbols.filter(s => s.status === "TRADING" && s.contractType === "PERPETUAL").map(s => s.symbol));
+  for (const k of [...S.keys()]) if (!live.has(k)) S.delete(k);
+}
+async function loadSpot() {
+  let sp = load("spot", null);
+  if (!sp || Date.now() - sp.t > 12*3600e3) {
+    let data = null;
+    for (const base of SAPI) {
+      try { data = await getJSON(base + "/api/v3/exchangeInfo?symbolStatus=TRADING"); break; }
+      catch { try { data = await getJSON(base + "/api/v3/exchangeInfo"); break; } catch {} }
+    }
+    if (!data) return;
+    sp = {t: Date.now(), m: {}};
+    for (const s of data.symbols) if (s.status === "TRADING") sp.m[s.symbol] = s.isMarginTradingAllowed ? 1 : 0;
+    try { save("spot", sp); } catch {}
+  }
+  for (const o of S.values()) {
+    const cands = [o.base, o.base.replace(/^(1000000|100000|10000|1000|100|1M)(?=[A-Z])/, "")];
+    o.spot = false; o.margin = false;
+    for (const b of cands) { const k = b + o.quote; if (k in sp.m) { o.spot = true; o.margin = !!sp.m[k]; o.spotSym = k; break; } }
+  }
+}
+async function loadPremium() {
+  const pi = await getJSON(FAPI + "/fapi/v1/premiumIndex");
+  for (const x of pi) { const o = S.get(x.symbol); if (!o) continue;
+    o.r = +x.lastFundingRate; o.mark = +x.markPrice; o.index = +x.indexPrice; o.T = +x.nextFundingTime; }
+}
+async function loadTicker() {
+  const tk = await getJSON(FAPI + "/fapi/v1/ticker/24hr");
+  for (const x of tk) { const o = S.get(x.symbol); if (!o) continue; o.vol = +x.quoteVolume; o.chg = +x.priceChangePercent; o.hi = +x.highPrice; o.lo = +x.lowPrice; }
+}
+async function loadHist(sym, force) {
+  const h = HIST.get(sym);
+  if (!force && h && Date.now() - h.t < 15*60e3) return h;
+  const d = await getJSON(FAPI + "/fapi/v1/fundingRate?symbol=" + sym + "&limit=200");
+  const v = {t: Date.now(), rates: d.map(x => ({t:+x.fundingTime, r:+x.fundingRate}))};
+  HIST.set(sym, v); return v;
+}
+// background: fetch history for current top candidates so persistence/score are realistic
+let histBusy = false;
+async function histQueue() {
+  if (histBusy || document.hidden) return; histBusy = true;
+  try {
+    const all = rows().filter(liquid).map(rowCalc);
+    const top = [...all].sort((a,b)=>b.score-a.score).slice(0, 24).concat([...WATCH].map(s=>S.get(s)).filter(Boolean));
+    for (const o of top) {
+      const h = HIST.get(o.s); if (h && Date.now() - h.t < 15*60e3) continue;
+      try { await loadHist(o.s); } catch {}
+      await sleep(350);
+    }
+  } finally { histBusy = false; }
+}
+
+/* ================= websocket ================= */
+function connectWs() {
+  try { ws && ws.close(); } catch {}
+  const url = WS_URLS[wsIdx % WS_URLS.length];
+  let got = false;
+  ws = new WebSocket(url);
+  ws.onmessage = ev => {
+    if (!got || $("dot").className !== "dot ok") setStatus("ok", "LIVE · ws");
+    got = true; lastWs = Date.now();
+    let arr; try { arr = JSON.parse(ev.data); } catch { return; }
+    if (!Array.isArray(arr)) arr = arr.data || [arr];
+    for (const x of arr) { const o = S.get(x.s); if (!o) continue;
+      if (x.r !== "" && x.r != null) o.r = +x.r; o.mark = +x.p; o.index = +x.i; o.T = +x.T; }
+    scheduleRender();
+  };
+  ws.onclose = () => { if (!got) wsIdx++; clearTimeout(wsTimer); wsTimer = setTimeout(connectWs, got ? 2000 : 5000); };
+  ws.onerror = () => { try { ws.close(); } catch {} };
+}
+// watchdog: if ws silent >20s, poll REST so data never goes stale
+setInterval(async () => {
+  const age = Date.now() - lastWs;
+  if (age < 20e3) { setStatus("ok", "LIVE · ws"); return; }
+  setStatus(lastWs ? "warn" : "warn", "REST poll · ws " + (lastWs ? Math.round(age/1000) + "s old" : "down"));
+  if (!document.hidden) { try { await loadPremium(); scheduleRender(); } catch { setStatus("bad", "offline / blocked"); } }
+  if (age > 60e3 && ws && ws.readyState !== 0) connectWs();
+}, 10e3);
+
+/* ================= rendering ================= */
+let renderPending = false, lastRender = 0;
+function scheduleRender(){ if (renderPending) return; renderPending = true;
+  const wait = Math.max(0, 1500 - (Date.now() - lastRender));
+  setTimeout(() => { renderPending = false; lastRender = Date.now(); render(); }, wait); }
+
+function rateCls(r){ if (r == null) return ""; if (r > 0.0001001) return "g"; if (r < 0) return "r"; return ""; }
+function netCls(n){ return n >= 20 ? "g" : n >= 0 ? "" : "r2"; }
+function sigCell(o){ return `<td class="sig ${o.sig==="GO"?"g":o.sig==="WATCH"?"y":""}">${o.sig||""}</td>`; }
+function symCell(o){ return `<td class="sym">${esc(o.s.replace(/USDT$|USDC$/, ""))}${o.quote==="USDC"?'<span class="tag">C</span>':""}${o.spot?'<span class="tag">S</span>':""}${o.margin?'<span class="tag">M</span>':""}${o.capHit?'<span class="tag cap">CAP</span>':""}</td>`; }
+
+const COLS = {
+  rn:    {h:"#",    cls:"rn"},
+  sym:   {h:"Symbol", cls:"sym", k:"s"},
+  r:     {h:"Funding", k:"r", f:o=>`<td class="num ${rateCls(o.r)}">${pct(o.r)}</td>`},
+  ih:    {h:"Int", k:"ih", f:o=>`<td class="num ${o.ih<8?"y":""}">${o.ih}h</td>`},
+  apr:   {h:"APR", k:"apr", f:o=>`<td class="num">${p1(o.apr)}</td>`},
+  net:   {h:"Net APR", k:"net", f:o=>`<td class="num ${netCls(o.net)}">${p1(o.net)}</td>`},
+  basis: {h:"Basis", k:"basis", f:o=>`<td class="num ${o.basis*Math.sign(o.r)>0?"g2":"r2"}">${pct(o.basis,3)}</td>`},
+  be:    {h:"BE", k:"be", f:o=>`<td class="num">${isFinite(o.be)?o.be.toFixed(1):"∞"}</td>`},
+  pers:  {h:"Pers.", k:"pers", f:o=>`<td class="num">${o.pers==null?'<span class="m">·</span>':Math.round(o.pers*100)+"%"}</td>`},
+  avg7:  {h:"7d avg", k:"avg7", f:o=>`<td class="num ${rateCls(o.avg7)}">${o.avg7==null?'<span class="m">·</span>':pct(o.avg7)}</td>`},
+  next:  {h:"Next", k:"T", f:o=>`<td class="num">${cd(o.T - Date.now())}</td>`},
+  vol:   {h:"Vol 24h", k:"vol", f:o=>`<td class="num ${liquid(o)?"":"m"}">${usd(o.vol)}</td>`},
+  chg:   {h:"24h %", k:"chg", f:o=>`<td class="num ${o.chg>=0?"g2":"r2"}">${p1(o.chg)}</td>`},
+  score: {h:"Score", k:"score", f:o=>`<td class="num"><b>${o.score}</b></td>`},
+  sig:   {h:"Signal", k:"sig", f:sigCell}
+};
+function table(el, list, cols, sort, onSort) {
+  let h = "<thead><tr>" + cols.map(c => { const C = COLS[c];
+    const sc = sort && C.k === sort.k ? (sort.d > 0 ? "s-asc" : "s-desc") : "";
+    return `<th class="${C.cls||""} ${sc}" data-k="${C.k||""}">${C.h}</th>`; }).join("") + "</tr></thead><tbody>";
+  if (!list.length) h += `<tr><td colspan="${cols.length}" class="empty">No rows match.</td></tr>`;
+  list.forEach((o, i) => { h += `<tr data-s="${o.s}">` + cols.map(c => c==="rn" ? `<td class="rn">${i+1}</td>` : c==="sym" ? symCell(o) : COLS[c].f(o)).join("") + "</tr>"; });
+  el.innerHTML = h + "</tbody>";
+  if (onSort) el.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { if (th.dataset.k) onSort(th.dataset.k); });
+}
+function sortBy(list, s) {
+  return list.sort((a,b) => { const x = a[s.k], y = b[s.k];
+    if (typeof x === "string" || typeof y === "string") return String(x||"").localeCompare(String(y||"")) * s.d;
+    return ((x ?? -Infinity) - (y ?? -Infinity)) * s.d; });
+}
+
+function render() {
+  const all = rows().map(rowCalc);
+  if (!all.length) return;
+  const now = Date.now();
+  // KPIs
+  const liq = all.filter(liquid);
+  const vwApr = liq.reduce((s,o)=>s+o.apr*(o.vol||0),0) / (liq.reduce((s,o)=>s+(o.vol||0),0) || 1);
+  const posShare = all.filter(o=>o.r>0).length / all.length;
+  const btc = S.get("BTCUSDT"), eth = S.get("ETHUSDT");
+  const go = all.filter(o=>o.sig==="GO" && liquid(o));
+  const extreme = all.filter(o=>Math.abs(o.apr) >= 100);
+  const nextMain = Math.min(...all.filter(o=>o.ih===8).map(o=>o.T).filter(Boolean));
+  const aprs = all.map(o=>o.apr).sort((a,b)=>a-b), med = aprs[Math.floor(aprs.length/2)];
+  $("kpi").innerHTML = [
+    [p1(btc&&btc.apr), "BTC APR · " + pct(btc&&btc.r)],
+    [p1(eth&&eth.apr), "ETH APR · " + pct(eth&&eth.r)],
+    [p1(vwApr), "Vol-weighted APR"],
+    [p1(med), "Median APR"],
+    [Math.round(posShare*100) + "%", "Perps positive"],
+    [go.length, "GO signals"],
+    [extreme.length, "|APR| ≥ 100%"],
+    [cd(nextMain - now), "Next 8h settlement"]
+  ].map(([b,s]) => `<div><b>${b}</b><span>${s}</span></div>`).join("");
+  $("cyc").textContent = all.length + " perps · " + new Date().toLocaleTimeString();
+
+  // Insights
+  const ins = [];
+  const regime = vwApr > 25 ? ["Longs crowded", "g2", "longs pay heavily — leverage-driven upside; cash-and-carry is paying, but crowding raises long-squeeze risk."]
+    : vwApr > 8 ? ["Mildly bullish / baseline", "", "most liquid perps near the 0.01 %/8h baseline (≈11 % APR). Carry pays roughly like stablecoin yield."]
+    : vwApr > -3 ? ["Neutral / cooled", "m", "funding below baseline — leverage demand is weak; positive-carry edges are thin."]
+    : ["Shorts crowded", "r2", "shorts paying — bearish positioning; watch for short squeezes. Reverse carry is the side that pays."];
+  ins.push(`<b class="${regime[1]}">Regime: ${regime[0]}</b> — vol-weighted funding ${p1(vwApr)} APR; ${regime[2]}`);
+  if (btc && eth) ins.push(`Majors: BTC ${pct(btc.r)} (${p1(btc.apr)} APR), ETH ${pct(eth.r)} (${p1(eth.apr)}). ${Math.max(btc.net, eth.net) < 10 ? `No real carry edge on majors after fees for a ${CFG.hold}-day hold.` : "Majors offer a low-risk, deep-liquidity carry right now (net " + p1(Math.max(btc.net, eth.net)) + ")."}`);
+  const bestPos = liq.filter(o=>o.r>0 && o.spot).sort((a,b)=>b.net-a.net)[0];
+  if (bestPos) ins.push(`Best hedgeable positive carry: <b>${esc(bestPos.s)}</b> net ${p1(bestPos.net)} APR over ${CFG.hold}d, break-even after ${bestPos.be.toFixed(1)} settlements${bestPos.pers!=null?`, ${Math.round(bestPos.pers*100)}% persistence`:""}.`);
+  const bestNeg = liq.filter(o=>o.r<0 && o.margin).sort((a,b)=>b.net-a.net)[0];
+  if (bestNeg && bestNeg.net > 0) ins.push(`Best reverse carry: <b>${esc(bestNeg.s)}</b> net ${p1(bestNeg.net)} APR after ${CFG.borrow}% borrow estimate — confirm borrow availability first.`);
+  const flips = liq.filter(o=>o.avg3!=null && Math.sign(o.avg3)!==Math.sign(o.r) && Math.abs(o.r) > 0.0002);
+  if (flips.length) ins.push(`<span class="y">&nbsp;Flip&nbsp;</span> ${flips.slice(0,5).map(o=>esc(o.s)).join(", ")} — current sign is opposite to the 3-day average: momentum shift, avoid chasing.`);
+  const caps = all.filter(o=>o.capHit);
+  if (caps.length) ins.push(`<span class="tag cap">CAP</span> ${caps.length} at funding cap/floor: ${caps.slice(0,6).map(o=>esc(o.s)).join(", ")} — extreme crowding, high squeeze/delist risk; interval may be shortened.`);
+  const thinExt = extreme.filter(o=>!liquid(o));
+  if (thinExt.length) ins.push(`${thinExt.length} of ${extreme.length} extreme-funding perps trade under ${usd(CFG.minVol*1e6)}/day — spikes on illiquid coins rarely survive slippage.`);
+  const soon = liq.filter(o=>o.T - now < 30*60e3 && Math.abs(o.apr) >= 50);
+  if (soon.length) ins.push(`Settling in &lt;30 min with |APR| ≥ 50 %: ${soon.slice(0,6).map(o=>`${esc(o.s)} ${pct(o.r)}`).join(", ")}. You must hold at the timestamp to receive it.`);
+  const short = all.filter(o=>o.ih<8).length;
+  ins.push(`${short} perps settle every 1–4 h (Int column, yellow): per-settlement rates look small but compound faster — APR already accounts for this.`);
+  ins.push(`Round-trip cost at your settings: ${(costPct()*100).toFixed(2)} % → a baseline 0.01 % coin needs ${(costPct()/0.0001).toFixed(0)} settlements (${(costPct()/0.0001/3).toFixed(0)} days) just to break even.`);
+  $("ins").innerHTML = ins.map(x=>`<li>${x}</li>`).join("");
+
+  // top tables
+  const dashCols = ["rn","sym","r","net","vol","sig"];
+  const wide = window.innerWidth >= 700 ? ["rn","sym","r","ih","apr","net","be","pers","next","vol","score","sig"] : dashCols;
+  table($("tPos"), liq.filter(o=>o.r>0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
+  table($("tNeg"), liq.filter(o=>o.r<0).sort((a,b)=>b.net-a.net).slice(0,12), wide);
+
+  // histogram
+  const edges = [-Infinity,-100,-50,-20,-5,0,5,11,20,50,100,Infinity];
+  const lbl = ["<-100","-50","-20","-5","<0","0-5","5-11","11-20","20-50","50-100",">100"];
+  const cnt = lbl.map(()=>0);
+  for (const o of all) for (let i=0;i<lbl.length;i++) if (o.apr >= edges[i] && o.apr < edges[i+1]) { cnt[i]++; break; }
+  const mx = Math.max(...cnt, 1);
+  $("hist").innerHTML = cnt.map((c,i)=>`<div class="${i<5?"n":""}" style="height:${c/mx*100}%" title="${lbl[i]}%: ${c}"></div>`).join("");
+  $("histx").innerHTML = lbl.map((l,i)=>`<span>${i%2===0?l:""}</span>`).join("");
+
+  // all
+  if (curTab === "all") renderAll(all);
+  if (curTab === "watch") renderWatch(all);
+  if (openSym) renderDetail(openSym, false);
+  if (CFG.a_on && now - lastAlertCheck > 15e3) checkAlerts(all);
+}
+function renderAll(all) {
+  all = all || rows().map(rowCalc);
+  const q = $("q").value.trim().toUpperCase(), dir = $("fDir").value, iv = +$("fInt").value;
+  let l = all.filter(o => (!q || o.s.includes(q)) && (dir==="all" || (dir==="pos" ? o.r>0 : o.r<0)) && (!iv || o.ih===iv)
+    && (!$("fHedge").checked || o.hedge) && (!$("fLiq").checked || liquid(o)));
+  sortBy(l, sortAll);
+  $("allcnt").textContent = `${Math.min(allLimit, l.length)} of ${l.length} rows`;
+  table($("tAll"), l.slice(0, allLimit), ["rn","sym","r","ih","apr","net","basis","be","pers","avg7","next","vol","chg","score","sig"], sortAll,
+    k => { sortAll = {k, d: sortAll.k===k ? -sortAll.d : (k==="s"?1:-1)}; renderAll(); });
+}
+function renderWatch(all) {
+  all = all || rows().map(rowCalc);
+  const l = all.filter(o=>WATCH.has(o.s)).sort((a,b)=>b.net-a.net);
+  table($("tWatch"), l, ["rn","sym","r","ih","apr","net","pers","avg7","next","vol","sig"]);
+}
+
+/* ================= detail ================= */
+async function openDetail(sym) {
+  openSym = sym; $("dlg").classList.add("on");
+  $("fxn").textContent = sym; $("fxf").textContent = "=FUNDING(\"" + sym + "\")";
+  renderDetail(sym, true);
+  const o = S.get(sym);
+  try { await loadHist(sym); } catch {}
+  try { const oi = await getJSON(FAPI + "/fapi/v1/openInterest?symbol=" + sym); o.oi = +oi.openInterest; } catch {}
+  if (openSym === sym) renderDetail(sym, true);
+}
+function closeDetail(){ openSym = null; $("dlg").classList.remove("on"); $("fxn").textContent = "A1"; $("fxf").textContent = "Binance USDⓈ-M perpetuals · live funding via WebSocket"; }
+function bars(rates) {
+  if (!rates || !rates.length) return '<div class="note">History loading…</div>';
+  const r = rates.slice(-90), W = 460, H = 90, mx = Math.max(...r.map(x=>Math.abs(x.r)), 0.0001), bw = W / r.length, mid = H/2;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" style="display:block;border-bottom:1px solid var(--grid)">`;
+  s += `<line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#bbb" stroke-width="1"/>`;
+  const base = 0.0001/mx*mid; s += `<line x1="0" x2="${W}" y1="${mid-base}" y2="${mid-base}" stroke="#9bbfa9" stroke-dasharray="3 3" stroke-width="1"/>`;
+  r.forEach((x,i) => { const h = Math.abs(x.r)/mx*mid; s += `<rect x="${i*bw+0.5}" width="${Math.max(bw-1,1)}" y="${x.r>=0?mid-h:mid}" height="${Math.max(h,0.5)}" fill="${x.r>=0?"#5aa469":"#d9534f"}"><title>${new Date(x.t).toLocaleString()} ${pct(x.r)}</title></rect>`; });
+  return s + "</svg>";
+}
+function renderDetail(sym, full) {
+  const o = S.get(sym); if (!o) return; rowCalc(o);
+  const h = HIST.get(sym), cap = +CFG.cap, perDay = 24/o.ih;
+  const dailyUsd = Math.abs(o.r) * perDay * cap, feeUsd = costPct() * cap;
+  const dir = o.r >= 0 ? "Long spot " + (o.spotSym||"") + " + Short " + sym + " perp" : "Short spot (margin borrow " + (o.spotSym||"n/a") + ") + Long " + sym + " perp";
+  const kv = [
+    ["Trade", `<b>${esc(dir)}</b>`],
+    ["Hedge available", o.r>=0 ? (o.spot ? '<span class="g2">Spot ✓</span>' : '<span class="r2">No spot market — cross-exchange only</span>') : (o.margin ? '<span class="g2">Margin ✓ (check borrow pool)</span>' : '<span class="r2">No margin borrow on Binance</span>')],
+    ["Funding (est. next)", `<span class="${rateCls(o.r)}">&nbsp;${pct(o.r)}&nbsp;</span> every ${o.ih}h · ${perDay}×/day`],
+    ["APR raw / Net (" + CFG.hold + "d)", `${p1(o.apr)} / <b class="${netCls(o.net)}">${p1(o.net)}</b>`],
+    ["Cap / Floor", o.cap!=null ? `${pct(o.cap)} / ${pct(o.floor)}${o.capHit?' <span class="tag cap">AT LIMIT</span>':""}` : "default"],
+    ["Next settlement", `${new Date(o.T).toLocaleTimeString()} (in ${cd(o.T-Date.now())})`],
+    ["Mark / Index", `${o.mark} / ${o.index}`],
+    ["Basis (mark vs index)", pct(o.basis,3) + (o.basis*Math.sign(o.r)>0 ? " — in your favour at entry" : " — against you at entry")],
+    ["Avg funding 3d / 7d / 30d", `${pct(o.avg3)} / ${pct(o.avg7)} / ${pct(o.avg30)}`],
+    ["Persistence (last 30)", o.pers==null ? "–" : Math.round(o.pers*100) + "% same sign"],
+    ["Open interest", o.oi ? usd(o.oi*o.mark) : "–"],
+    ["24h volume / change", `${usd(o.vol)} / ${p1(o.chg)}`],
+    ["24h range", o.hi ? `${o.lo} – ${o.hi} (${p1((o.hi-o.lo)/o.lo*100)})` : "–"],
+    ["Score / Signal", `${o.score} / ${o.sig||"—"}`]
+  ];
+  const calc = [
+    ["Capital (each leg)", usd(cap)],
+    ["Funding per settlement", usd(Math.abs(o.r)*cap)],
+    ["Funding per day (if rate holds)", usd(dailyUsd)],
+    ["Round-trip fees + slippage", usd(feeUsd)],
+    ["Break-even", isFinite(o.be) ? `${o.be.toFixed(1)} settlements ≈ ${(o.be*o.ih/24).toFixed(1)} days` : "–"],
+    [`Expected P&L over ${CFG.hold}d`, `<b class="${netCls(o.net)}">${usd(o.net/100/365*CFG.hold*cap)}</b>`],
+    ["Perp liquidation buffer at 2×", "≈ +45 % adverse move (keep margin topped up)"]
+  ];
+  const t = rows => `<table class="kv"><tbody>${rows.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join("")}</tbody></table>`;
+  $("dlgp").innerHTML = `<div class="hd"><b>${esc(sym)}</b><button id="dStar">${WATCH.has(sym)?"★ Watching":"☆ Watch"}</button><button id="dX">✕</button></div>
+    ${t(kv)}
+    <div class="sec"><h3>Funding history <small>last ${h?Math.min(h.rates.length,90):0} settlements · dashed = 0.01% baseline</small></h3>${bars(h&&h.rates)}</div>
+    <div class="sec"><h3>Position calculator <small>change capital in Setup</small></h3>${t(calc)}</div>
+    <div class="note">Open on Binance: <a href="https://www.binance.com/en/futures/${esc(sym)}" target="_blank" rel="noopener">perp</a>${o.spotSym?` · <a href="https://www.binance.com/en/trade/${esc(o.spotSym.replace(o.quote,"_"+o.quote))}" target="_blank" rel="noopener">spot</a>`:""}</div>`;
+  $("dX").onclick = closeDetail;
+  $("dStar").onclick = () => { WATCH.has(sym) ? WATCH.delete(sym) : WATCH.add(sym); save("watch", [...WATCH]); renderDetail(sym); };
+}
+
+/* ================= alerts ================= */
+let lastAlertCheck = 0, audioCtx = null;
+function beep(){ try { audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.08;
+  o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.25); } catch {} }
+function checkAlerts(all) {
+  lastAlertCheck = Date.now();
+  const hits = [];
+  for (const o of all) {
+    if (+CFG.a_watch && !WATCH.has(o.s)) continue;
+    if (!liquid(o)) continue;
+    if (+CFG.a_hedge && !o.hedge) continue;
+    let why = null;
+    if (o.net >= +CFG.a_net) why = `Net APR ${p1(o.net)}`;
+    else if (Math.abs(o.apr) >= +CFG.a_ext) why = `Extreme APR ${p1(o.apr)}`;
+    if (!why) continue;
+    if (Date.now() - (SENT[o.s]||0) < CFG.a_cool*60e3) continue;
+    SENT[o.s] = Date.now();
+    hits.push({t: Date.now(), s: o.s, why, r: o.r, apr: o.apr, net: o.net, ih: o.ih, vol: o.vol, sig: o.sig, pers: o.pers});
+  }
+  if (!hits.length) return;
+  save("sent", SENT);
+  LOG = hits.concat(LOG).slice(0, 300); save("log", LOG); renderLog();
+  const head = hits.slice(0,3).map(h=>`${h.s} ${pct(h.r)} (${h.why})`).join(" · ");
+  if (+CFG.a_snd) beep();
+  if (+CFG.a_notif && "Notification" in window && Notification.permission === "granted") {
+    try { new Notification("Funding alert: " + hits.length + " symbol(s)", {body: head, tag: "frw"}); } catch {}
+  }
+  toast("Alert: " + head);
+  if (+CFG.e_on) sendMail(hits);
+}
+function mailBody(hits) {
+  const lines = hits.map(h => `${h.s.padEnd(14)} rate ${pct(h.r).padStart(9)} /${h.ih}h  APR ${p1(h.apr).padStart(7)}  net ${p1(h.net).padStart(7)}  vol ${usd(h.vol).padStart(8)}  pers ${h.pers==null?"-":Math.round(h.pers*100)+"%"}  ${h.sig||""}  <- ${h.why}`);
+  return `Funding Rate Watch — ${new Date().toUTCString()}\n\n${lines.join("\n")}\n\nAssumptions: hold ${CFG.hold}d, round-trip cost ${(costPct()*100).toFixed(2)}%.\nOpen dashboard: ${location.href.split("#")[0]}`;
+}
+async function sendMail(hits, test) {
+  const today = new Date().toISOString().slice(0,10);
+  if (MAILDAY.d !== today) MAILDAY = {d: today, n: 0};
+  if (!test && MAILDAY.n >= +CFG.e_max) return;
+  if (!CFG.e_to || !CFG.e_svc || !CFG.e_tpl || !CFG.e_key) { toast("E-mail not configured (Setup tab)"); return; }
+  const subject = test ? "Funding Rate Watch — test e-mail" : `Funding alert: ${hits.slice(0,3).map(h=>h.s+" "+p1(h.apr,0)).join(", ")}${hits.length>3?` +${hits.length-3}`:""}`;
+  try {
+    const r = await fetch("https://api.emailjs.com/api/v1.0/email/send", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({service_id: CFG.e_svc, template_id: CFG.e_tpl, user_id: CFG.e_key,
+        template_params: {to_email: CFG.e_to, subject, message: test ? "If you can read this, e-mail alerts work.\n\n" + mailBody(hits) : mailBody(hits)}})});
+    if (!r.ok) throw new Error(await r.text());
+    MAILDAY.n++; save("mailday", MAILDAY); toast("E-mail sent to " + CFG.e_to);
+  } catch (e) { toast("E-mail failed: " + String(e.message||e).slice(0,80)); }
+}
+function renderLog() {
+  $("acnt").textContent = LOG.length ? "(" + LOG.length + ")" : "";
+  if (curTab !== "alert") return;
+  $("tLog").innerHTML = "<thead><tr><th>Time</th><th class='sym'>Symbol</th><th>Funding</th><th>APR</th><th>Net</th><th>Reason</th></tr></thead><tbody>" +
+    (LOG.length ? LOG.map(h=>`<tr data-s="${h.s}"><td class="num">${new Date(h.t).toLocaleString([], {month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})}</td><td class="sym">${esc(h.s)}</td><td class="num ${rateCls(h.r)}">${pct(h.r)}</td><td class="num">${p1(h.apr)}</td><td class="num ${netCls(h.net)}">${p1(h.net)}</td><td>${esc(h.why)}</td></tr>`).join("")
+      : `<tr><td colspan="6" class="empty">No alerts yet.</td></tr>`) + "</tbody>";
+}
+
+/* ================= settings ================= */
+const FIELDS = {s_spotFee:"spotFee", s_futFee:"futFee", s_slip:"slip", s_hold:"hold", s_minVol:"minVol", s_borrow:"borrow", s_cap:"cap", s_quote:"quote",
+  a_on:"a_on", a_net:"a_net", a_ext:"a_ext", a_hedge:"a_hedge", a_watch:"a_watch", a_cool:"a_cool", a_notif:"a_notif", a_snd:"a_snd",
+  e_on:"e_on", e_to:"e_to", e_svc:"e_svc", e_tpl:"e_tpl", e_key:"e_key", e_max:"e_max"};
+function fillForm(){ for (const [id,k] of Object.entries(FIELDS)) $(id).value = CFG[k]; }
+function readForm(){ for (const [id,k] of Object.entries(FIELDS)) { const v = $(id).value; CFG[k] = typeof DEF[k] === "number" ? +v : v.trim(); } save("cfg", CFG); }
+
+/* ================= wiring ================= */
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  curTab = b.dataset.t;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".sheet").forEach(x => x.classList.toggle("on", x.id === "sh-" + curTab));
+  if (curTab === "all") renderAll(); if (curTab === "watch") renderWatch(); if (curTab === "alert") renderLog();
+  window.scrollTo(0,0);
+});
+document.addEventListener("click", e => {
+  const tr = e.target.closest("tbody tr[data-s]"); if (tr) openDetail(tr.dataset.s);
+  if (e.target.id === "dlg") closeDetail();
+});
+["q","fDir","fInt","fHedge","fLiq"].forEach(id => $(id).addEventListener("input", () => { allLimit = 100; renderAll(); }));
+$("more").onclick = () => { allLimit += 200; renderAll(); };
+$("save").onclick = () => { readForm(); toast("Saved"); render(); if (+CFG.a_notif && "Notification" in window && Notification.permission === "default") Notification.requestPermission(); };
+$("reset").onclick = () => { CFG = Object.assign({}, DEF); save("cfg", CFG); fillForm(); toast("Defaults restored"); render(); };
+$("testMail").onclick = () => { readForm(); const o = rows().map(rowCalc).sort((a,b)=>b.net-a.net).slice(0,3);
+  sendMail(o.map(x=>({s:x.s,why:"test",r:x.r,apr:x.apr,net:x.net,ih:x.ih,vol:x.vol,sig:x.sig,pers:x.pers})), true); };
+$("testNotif").onclick = async () => { if (!("Notification" in window)) return toast("Notifications not supported (iOS: add to Home Screen first)");
+  const p = await Notification.requestPermission(); if (p === "granted") new Notification("Funding Rate Watch", {body:"Notifications work."}); else toast("Permission: " + p); beep(); };
+$("clrLog").onclick = () => { LOG = []; save("log", LOG); renderLog(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (Date.now() - lastWs > 15e3) { connectWs(); loadPremium().then(scheduleRender).catch(()=>{}); } } });
+
+/* ================= boot ================= */
+async function boot() {
+  fillForm(); renderLog();
+  try {
+    setStatus("warn", "loading markets…");
+    await loadMeta();
+    await Promise.all([loadPremium(), loadTicker().catch(()=>{})]);
+    render();
+    connectWs();
+    loadSpot().then(() => { lastAlertCheck = 0; render(); }).catch(()=>{});
+    setTimeout(histQueue, 3000);
+  } catch (e) {
+    setStatus("bad", "cannot reach Binance");
+    $("ins").innerHTML = `<li class="r2">Could not load Binance futures data (${esc(e.message||e)}). Binance blocks some regions (e.g. US IPs) — try another network/VPN.</li>`;
+    setTimeout(boot, 15000); return;
+  }
+  setInterval(() => loadTicker().then(scheduleRender).catch(()=>{}), 60e3);
+  setInterval(() => loadMeta().then(loadSpot).catch(()=>{}), 10*60e3);
+  setInterval(histQueue, 5*60e3);
+  setInterval(scheduleRender, 5e3); // keep countdowns ticking even if ws is quiet
+}
+boot();
+</script>
+</body>
+</html>
