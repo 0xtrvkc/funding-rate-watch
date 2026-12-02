@@ -203,7 +203,7 @@ table.kv td:first-child{background:var(--head);width:48%}
       <label><span>EmailJS Service ID</span><input id="e_svc" placeholder="service_xxx"></label>
       <label><span>EmailJS Template ID</span><input id="e_tpl" placeholder="template_xxx"></label>
       <label><span>EmailJS Public Key</span><input id="e_key" placeholder="public key"></label>
-      <label><span>Max alert e-mails per day</span><input type="number" step="1" id="e_max"></label>
+      <label><span>Max alert e-mails per day (0 = summary only)</span><input type="number" step="1" id="e_max"></label>
       <label><span>Min minutes between alert e-mails</span><input type="number" step="5" id="e_gap"></label>
       <label><span>E-mail only GO signals</span><select id="e_go"><option value="1">Yes</option><option value="0">No (all alerts)</option></select></label>
       <label><span>Daily summary e-mail</span><select id="d_on"><option value="1">On</option><option value="0">Off</option></select></label>
@@ -265,7 +265,7 @@ const WS_URLS = [
 const DEF = {
   spotFee:0.1, futFee:0.05, slip:0.05, hold:7, minVol:10, borrow:10, cap:10000, quote:"USDT",
   a_on:1, a_net:30, a_ext:150, a_hedge:1, a_watch:0, a_cool:60, a_notif:1, a_snd:1,
-  e_on:1, e_to:"cryptotrvkc@gmail.com", e_svc:"service_9y0iv4c", e_tpl:"template_ajqezqd", e_key:"Ua5EI7eMDrbIwqghM", e_max:6, e_gap:60, e_go:1,
+  e_on:1, e_to:"cryptotrvkc@gmail.com", e_svc:"service_9y0iv4c", e_tpl:"template_ajqezqd", e_key:"Ua5EI7eMDrbIwqghM", e_max:0, e_gap:60, e_go:1,
   d_on:1, d_time:"08:00", d_tz:"Asia/Bangkok"
 };
 const LS = k => "frw." + k;
@@ -274,7 +274,9 @@ const save = (k, v) => localStorage.setItem(LS(k), JSON.stringify(v));
 
 let CFG = Object.assign({}, DEF, load("cfg", {}));
 // v2: stop e-mail floods — apply the new stricter e-mail limits once, even if older settings were saved
-if (load("cfgv", 1) < 2) { CFG.e_max = DEF.e_max; CFG.e_gap = DEF.e_gap; CFG.e_go = DEF.e_go; save("cfg", CFG); save("cfgv", 2); }
+if (load("cfgv", 1) < 2) { CFG.e_gap = DEF.e_gap; CFG.e_go = DEF.e_go; }
+// v3: e-mail = 08:00 daily summary only (instant alert e-mails off; on-screen alerts unchanged)
+if (load("cfgv", 1) < 3) { CFG.e_max = 0; CFG.d_on = 1; CFG.d_time = "08:00"; CFG.d_tz = "Asia/Bangkok"; save("cfg", CFG); save("cfgv", 3); }
 // blank e-mail fields saved earlier in this browser fall back to the built-in defaults
 for (const k of ["e_to","e_svc","e_tpl","e_key"]) if (!CFG[k]) CFG[k] = DEF[k];
 let WATCH = new Set(load("watch", []));
@@ -687,7 +689,7 @@ async function emailSend(subject, message) {
 let MAILQ = load("mailq", []);
 function queueMail(hits) {
   const h = +CFG.e_go ? hits.filter(x => x.sig === "GO") : hits;
-  if (!h.length) return;
+  if (!h.length || +CFG.e_max <= 0) return;
   const m = new Map(MAILQ.map(x => [x.s, x])); for (const x of h) m.set(x.s, x);
   MAILQ = [...m.values()]; save("mailq", MAILQ); flushMail();
 }
