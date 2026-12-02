@@ -204,6 +204,8 @@ table.kv td:first-child{background:var(--head);width:48%}
       <label><span>EmailJS Template ID</span><input id="e_tpl" placeholder="template_xxx"></label>
       <label><span>EmailJS Public Key</span><input id="e_key" placeholder="public key"></label>
       <label><span>Max alert e-mails per day</span><input type="number" step="1" id="e_max"></label>
+      <label><span>Min minutes between alert e-mails</span><input type="number" step="5" id="e_gap"></label>
+      <label><span>E-mail only GO signals</span><select id="e_go"><option value="1">Yes</option><option value="0">No (all alerts)</option></select></label>
       <label><span>Daily summary e-mail</span><select id="d_on"><option value="1">On</option><option value="0">Off</option></select></label>
       <label><span>Summary time</span><input type="time" id="d_time"></label>
       <label><span>Summary time zone</span><input id="d_tz" placeholder="Asia/Bangkok"></label>
@@ -263,7 +265,7 @@ const WS_URLS = [
 const DEF = {
   spotFee:0.1, futFee:0.05, slip:0.05, hold:7, minVol:10, borrow:10, cap:10000, quote:"USDT",
   a_on:1, a_net:30, a_ext:150, a_hedge:1, a_watch:0, a_cool:60, a_notif:1, a_snd:1,
-  e_on:1, e_to:"cryptotrvkc@gmail.com", e_svc:"service_9y0iv4c", e_tpl:"template_ajqezqd", e_key:"Ua5EI7eMDrbIwqghM", e_max:20,
+  e_on:1, e_to:"cryptotrvkc@gmail.com", e_svc:"service_9y0iv4c", e_tpl:"template_ajqezqd", e_key:"Ua5EI7eMDrbIwqghM", e_max:6, e_gap:60, e_go:1,
   d_on:1, d_time:"08:00", d_tz:"Asia/Bangkok"
 };
 const LS = k => "frw." + k;
@@ -271,6 +273,8 @@ const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(LS(k)))
 const save = (k, v) => localStorage.setItem(LS(k), JSON.stringify(v));
 
 let CFG = Object.assign({}, DEF, load("cfg", {}));
+// v2: stop e-mail floods — apply the new stricter e-mail limits once, even if older settings were saved
+if (load("cfgv", 1) < 2) { CFG.e_max = DEF.e_max; CFG.e_gap = DEF.e_gap; CFG.e_go = DEF.e_go; save("cfg", CFG); save("cfgv", 2); }
 // blank e-mail fields saved earlier in this browser fall back to the built-in defaults
 for (const k of ["e_to","e_svc","e_tpl","e_key"]) if (!CFG[k]) CFG[k] = DEF[k];
 let WATCH = new Set(load("watch", []));
@@ -645,6 +649,7 @@ function checkAlerts(all) {
     if (+CFG.a_watch && !WATCH.has(o.s)) continue;
     if (!liquid(o)) continue;
     if (+CFG.a_hedge && !o.hedge) continue;
+    if (o.pers == null) continue;                    // wait for funding history before judging a symbol
     let why = null;
     if (o.net >= +CFG.a_net) why = `Net APR ${p1(o.net)}`;
     else if (Math.abs(o.apr) >= +CFG.a_ext) why = `Extreme APR ${p1(o.apr)}`;
@@ -662,7 +667,7 @@ function checkAlerts(all) {
     try { new Notification("Funding alert: " + hits.length + " symbol(s)", {body: head, tag: "frw"}); } catch {}
   }
   toast("Alert: " + head);
-  if (+CFG.e_on) sendMail(hits);
+  if (+CFG.e_on) queueMail(hits);
 }
 function mailBody(hits) {
   const lines = hits.map(h => `${h.s.padEnd(14)} rate ${pct(h.r).padStart(9)} /${h.ih}h  APR ${p1(h.apr).padStart(7)}  net ${p1(h.net).padStart(7)}  vol ${usd(h.vol).padStart(8)}  pers ${h.pers==null?"-":Math.round(h.pers*100)+"%"}  ${h.sig||""}  <- ${h.why}`);
@@ -677,6 +682,25 @@ async function emailSend(subject, message) {
     if (!r.ok) throw new Error(await r.text());
     toast("E-mail sent to " + CFG.e_to); return true;
   } catch (e) { toast("E-mail failed: " + String(e.message||e).slice(0,80)); return false; }
+}
+// Alert e-mails are batched: hits queue up and at most one e-mail goes out per e_gap minutes.
+let MAILQ = load("mailq", []);
+function queueMail(hits) {
+  const h = +CFG.e_go ? hits.filter(x => x.sig === "GO") : hits;
+  if (!h.length) return;
+  const m = new Map(MAILQ.map(x => [x.s, x])); for (const x of h) m.set(x.s, x);
+  MAILQ = [...m.values()]; save("mailq", MAILQ); flushMail();
+}
+let mailBusy = false;
+async function flushMail() {
+  if (mailBusy || !MAILQ.length || !+CFG.e_on) return;
+  if (Date.now() - load("lastmail", 0) < (+CFG.e_gap || 0) * 60e3) return;
+  mailBusy = true;
+  try {
+    save("lastmail", Date.now());                         // claim the slot first so other tabs in this browser skip
+    const batch = MAILQ.sort((a,b) => b.net - a.net); MAILQ = []; save("mailq", MAILQ);
+    await sendMail(batch);
+  } finally { mailBusy = false; }
 }
 async function sendMail(hits, test) {
   const today = new Date().toISOString().slice(0,10);
@@ -742,7 +766,7 @@ function renderLog() {
 /* ================= settings ================= */
 const FIELDS = {s_spotFee:"spotFee", s_futFee:"futFee", s_slip:"slip", s_hold:"hold", s_minVol:"minVol", s_borrow:"borrow", s_cap:"cap", s_quote:"quote",
   a_on:"a_on", a_net:"a_net", a_ext:"a_ext", a_hedge:"a_hedge", a_watch:"a_watch", a_cool:"a_cool", a_notif:"a_notif", a_snd:"a_snd",
-  e_on:"e_on", e_to:"e_to", e_svc:"e_svc", e_tpl:"e_tpl", e_key:"e_key", e_max:"e_max", d_on:"d_on", d_time:"d_time", d_tz:"d_tz"};
+  e_on:"e_on", e_to:"e_to", e_svc:"e_svc", e_tpl:"e_tpl", e_key:"e_key", e_max:"e_max", e_gap:"e_gap", e_go:"e_go", d_on:"d_on", d_time:"d_time", d_tz:"d_tz"};
 function fillForm(){ for (const [id,k] of Object.entries(FIELDS)) $(id).value = CFG[k]; }
 function readForm(){ for (const [id,k] of Object.entries(FIELDS)) { const v = $(id).value; CFG[k] = typeof DEF[k] === "number" ? +v : v.trim(); } save("cfg", CFG); }
 
@@ -791,6 +815,7 @@ async function boot() {
   setInterval(() => loadMeta().then(loadSpot).catch(()=>{}), 10*60e3);
   setInterval(histQueue, 5*60e3);
   setInterval(digestTick, 60e3); setTimeout(digestTick, 5e3);
+  setInterval(flushMail, 60e3);
   setInterval(scheduleRender, 5e3); // keep countdowns ticking even if ws is quiet
 }
 boot();

@@ -49,7 +49,7 @@ A static page cannot send e-mail by itself, so it relays through [EmailJS](https
 3. Under **Account → General**, copy the **Public Key**.
 4. In the dashboard's **Setup** tab, set *Send e-mail = On*, enter your address and the three IDs, then tap **Save** and **Send test e-mail**.
 
-Your address and EmailJS IDs are built in as defaults; anything you change in Setup is stored in that browser's `localStorage`. Each evaluation cycle sends at most one e-mail. Each symbol has a cooldown, and there is a daily cap (default 20).
+Your address and EmailJS IDs are built in as defaults; anything you change in Setup is stored in that browser's `localStorage`. Alert e-mails are batched: at most **one e-mail per 60 minutes** listing every new GO signal since the last one, and at most **6 a day** (both adjustable in Setup). A symbol is only judged after its funding history has loaded.
 
 **Daily summary:** one e-mail a day at **08:00 Asia/Bangkok** (you can change the time and time zone in Setup). It contains the market regime, BTC/ETH funding, the top 10 hedgeable positive-carry trades, the top 5 reverse-carry trades, sign flips, and coins at their cap. If the page wasn't open at 08:00, the summary is sent as soon as you next open it that day. **Send summary now** sends one on demand.
 
